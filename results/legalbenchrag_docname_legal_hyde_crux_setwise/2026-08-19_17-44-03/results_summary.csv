@@ -1,0 +1,2 @@
+config_file,recall,precision,f1_score,crux_coverage,crux_alpha_ndcg,crux_density
+configs/standard_rag.json,ERROR,ERROR,ERROR,ERROR,ERROR,ERROR

@@ -12,6 +12,7 @@ __pycache__
 # *.txt
 *.db
 *.out
+*.err
 
 credentials/*
 !credentials/credentials.example.toml
