@@ -382,7 +382,7 @@ async def setwise_compare(query: str, candidates: List[RetrievedSnippet]) -> int
     for attempt in range(3):
         try:
             response = await local_llm_client.chat.completions.create(
-                model="Qwen/Qwen2.5-14B-Instruct", # Make sure this matches the exact model name hosted on vLLM/Ollama
+                model="Qwen/Qwen2.5-32B-Instruct-AWQ", # Make sure this matches the exact model name hosted on vLLM/Ollama
                 messages=[{"role": "user", "content": prompt}],
                 max_tokens=10,
                 temperature=0.0
@@ -479,7 +479,7 @@ async def run_strategy(
     print(f"Executing {len(qa_gt_list)} queries and evaluating CRUX...")
     stats_tracker.start_timer('query_processing')
 
-    query_semaphore = asyncio.Semaphore(70)
+    query_semaphore = asyncio.Semaphore(10)
 
     async def run_query(qa_gt: QAGroundTruth) -> Tuple[QAGroundTruth, List[RetrievedSnippet], Dict[int, Dict[str, float]]]:
         async with query_semaphore:
@@ -499,7 +499,7 @@ async def run_strategy(
 
                 # Second Stage: Setwise Reranking
                 max_k = max(final_k_values)
-                retrieved_snippets = await setwise_heapsort(qa_gt.query, first_stage_snippets, max_k, c=4)
+                retrieved_snippets = await setwise_heapsort(qa_gt.query, first_stage_snippets, max_k, c=8)
 
             except Exception as e:
                 print(f"Error executing query '{qa_gt.query[:50]}...': {e}")

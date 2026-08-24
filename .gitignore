@@ -8,9 +8,10 @@ __pycache__
 *.pdf
 *.json
 *.jsonl
-*.csv
-*.txt
+# *.csv
+# *.txt
 *.db
+*.out
 
 credentials/*
 !credentials/credentials.example.toml
