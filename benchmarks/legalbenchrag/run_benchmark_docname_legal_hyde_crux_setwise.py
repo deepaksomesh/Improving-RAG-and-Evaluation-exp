@@ -450,8 +450,8 @@ async def setwise_heapsort(query: str, arr: List[RetrievedSnippet], k: int, c: i
         arr[0], arr[n - 1 - i] = arr[n - 1 - i], arr[0]
         await setwise_heapify_down(arr, n - 1 - i, 0, query, c)
         
-    return results
-
+    # Return the perfectly sorted top-k elements, followed by the remaining elements in the heap
+    return results + arr[:n - extract_count]
 
 # --- Core Benchmark Execution Logic ---
 
@@ -479,6 +479,8 @@ async def run_strategy(
     print(f"Executing {len(qa_gt_list)} queries and evaluating CRUX...")
     stats_tracker.start_timer('query_processing')
 
+    # We must lower concurrency for the 32B model! 
+    # 70 concurrent requests of 4000 tokens (c=8) overflows the 40GB GPU's KV cache, causing massive slowdowns.
     query_semaphore = asyncio.Semaphore(10)
 
     async def run_query(qa_gt: QAGroundTruth) -> Tuple[QAGroundTruth, List[RetrievedSnippet], Dict[int, Dict[str, float]]]:
@@ -498,8 +500,13 @@ async def run_strategy(
                 first_stage_snippets = query_response.retrieved_snippets
 
                 # Second Stage: Setwise Reranking
-                max_k = max(final_k_values)
-                retrieved_snippets = await setwise_heapsort(qa_gt.query, first_stage_snippets, max_k, c=8)
+                # OPTIMIZATION: We build the heap from the Top 64 chunks so the LLM can rescue any
+                # buried chunks, but we only extract the Top 16 perfectly to save massive compute.
+                # The remaining chunks are returned in partial heap-order or appended at the bottom.
+                top_64_reranked = await setwise_heapsort(qa_gt.query, first_stage_snippets[:64], 16, c=8)
+                
+                # Reattach the rest of the un-reranked chunks (ranks 65-128+) to the bottom
+                retrieved_snippets = top_64_reranked + first_stage_snippets[64:]
 
             except Exception as e:
                 print(f"Error executing query '{qa_gt.query[:50]}...': {e}")
