@@ -1,12 +1,12 @@
 #!/bin/bash
 #SBATCH --job-name=legalbench_qwen
-#SBATCH --output=/home/s4577663/Improving-RAG-and-Evaluation-exp/logs/legalbench_qwen_%j.out
-#SBATCH --error=/home/s4577663/Improving-RAG-and-Evaluation-exp/logs/legalbench_qwen_%j.err
+#SBATCH --output=/home/s4587243/Improving-RAG-and-Evaluation-exp/logs/legalbench_qwen_%j.out
+#SBATCH --error=/home/s4587243/Improving-RAG-and-Evaluation-exp/logs/legalbench_qwen_%j.err
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=40G
-#SBATCH --time=24:00:00
+#SBATCH --time=32:00:00
 #SBATCH --partition=gpu-mig-40g
 #SBATCH --gres=gpu:4g.40gb:1
 
@@ -21,7 +21,7 @@ module load Miniconda3/24.7.1-0
 source /easybuild/software/Miniconda3/24.7.1-0/etc/profile.d/conda.sh
 
 # Change to the correct workspace directory
-cd /home/s4577663/Improving-RAG-and-Evaluation-exp
+cd /home/s4587243/Improving-RAG-and-Evaluation-exp
 
 # Make sure you export your API key so embeddings/HyDE still work!
 # export OPENAI_API_KEY="sk-your-key-here"

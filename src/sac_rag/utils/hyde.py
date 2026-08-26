@@ -72,7 +72,7 @@ HYPOTHETICAL CLAUSE:
                 model="openai/gpt-4o-mini",
                 messages=[{"role": "user", "content": prompt}],
                 max_tokens=200,
-                temperature=0.3
+                temperature=0.0
             )
             hypothesis = response.choices[0].message.content.strip()
             
