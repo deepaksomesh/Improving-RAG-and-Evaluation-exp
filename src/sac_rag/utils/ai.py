@@ -14,6 +14,7 @@ import anthropic
 import cohere
 import diskcache as dc
 import httpx
+import httpx2
 import openai
 import tiktoken
 import voyageai
@@ -186,7 +187,8 @@ class AIConnection:
     sync_anthropic_client: Anthropic
 
     shared_httpx_async_client_for_supported_libs: httpx.AsyncClient
-    _sync_anthropic_http_client: httpx.Client
+    _anthropic_httpx_async_client: httpx2.AsyncClient
+    _sync_anthropic_http_client: httpx2.Client
 
     # Instance-level semaphores
     openai_semaphore_instance: asyncio.Semaphore
@@ -200,9 +202,14 @@ class AIConnection:
             limits=httpx.Limits(max_connections=100, max_keepalive_connections=20),
             follow_redirects=True
         )
-        self._sync_anthropic_http_client = httpx.Client(
-            timeout=httpx.Timeout(180.0, connect=10.0, read=160.0),
-            limits=httpx.Limits(max_connections=100, max_keepalive_connections=20),
+        self._anthropic_httpx_async_client = httpx2.AsyncClient(
+            timeout=httpx2.Timeout(180.0, connect=10.0, read=160.0),
+            limits=httpx2.Limits(max_connections=100, max_keepalive_connections=20),
+            follow_redirects=True
+        )
+        self._sync_anthropic_http_client = httpx2.Client(
+            timeout=httpx2.Timeout(180.0, connect=10.0, read=160.0),
+            limits=httpx2.Limits(max_connections=100, max_keepalive_connections=20),
             follow_redirects=True
         )
 
@@ -226,7 +233,7 @@ class AIConnection:
             self.openrouter_client = AsyncOpenAI(**openrouter_kwargs)
         self.anthropic_client = AsyncAnthropic(
             api_key=credentials.ai.anthropic_api_key.get_secret_value(),
-            http_client=self.shared_httpx_async_client_for_supported_libs
+            http_client=self._anthropic_httpx_async_client
         )
         self.sync_anthropic_client = Anthropic(
             api_key=credentials.ai.anthropic_api_key.get_secret_value(),
@@ -258,6 +265,11 @@ class AIConnection:
                 not self._sync_anthropic_http_client.is_closed:
             logger.debug("Closing sync httpx client for Anthropic.")
             self._sync_anthropic_http_client.close()
+
+        if self._anthropic_httpx_async_client and \
+                not self._anthropic_httpx_async_client.is_closed:
+            logger.debug("Closing async httpx client for Anthropic.")
+            await self._anthropic_httpx_async_client.aclose()
 
 
 ai_connections: dict[asyncio.AbstractEventLoop, AIConnection] = {}

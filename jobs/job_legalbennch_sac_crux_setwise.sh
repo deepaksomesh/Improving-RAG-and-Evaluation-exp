@@ -6,7 +6,7 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=40G
-#SBATCH --time=24:00:00
+#SBATCH --time=32:00:00
 #SBATCH --partition=gpu-mig-40g
 #SBATCH --gres=gpu:4g.40gb:1
 
@@ -29,7 +29,7 @@ cd /home/s4587243/Improving-RAG-and-Evaluation-exp
 # ==========================================
 # 1. Start vLLM server using qwen_env
 # ==========================================
-conda activate qwen_env
+conda activate legal_rag
 echo "Starting vLLM server in the background..."
 
 export LD_LIBRARY_PATH=$CONDA_PREFIX/lib:$LD_LIBRARY_PATH

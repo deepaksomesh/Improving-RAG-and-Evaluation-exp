@@ -4,6 +4,7 @@ import logging
 import math
 import os
 import random
+import sys
 from typing import List, Tuple, Dict, Any
 import pandas as pd
 from pydantic import BaseModel, computed_field, model_validator
@@ -15,6 +16,7 @@ import re
 
 from sac_rag.data_models import Benchmark, Document, QAGroundTruth, RetrievalMethod, RetrievedSnippet
 from sac_rag.utils.credentials import credentials
+from sac_rag.utils.ai import set_ai_cache_name
 
 from sac_rag.utils.config_loader import load_strategy_from_file
 from sac_rag.utils.retriever_factory import create_retriever
