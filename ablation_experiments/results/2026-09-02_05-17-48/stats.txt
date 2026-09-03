@@ -1,0 +1,26 @@
+--- Run Statistics ---
+
+--- Document & Chunk Stats ---
+Documents Processed:         697
+Queries Processed:           6710
+Total Chunks Created:        64046
+
+--- Caching Stats ---
+Summaries from Cache:        0
+Summaries not from Cache:    0
+Embeddings from Cache:       3383
+Embeddings not from Cache:   67373
+
+--- Summarization Quality ---
+Summaries Truncated (Post-Retry): 0
+    with average length before truncation: 0.0
+Summaries Using Fallback:    0
+Documents Truncated (Too Long):   0
+
+--- Performance Timings ---
+Data Loading & Setup:        0:00:00.664211
+Chunking & Summarization:    0:04:11.923188
+Embedding Generation:        7:11:46.698059
+Query Processing:            0:59:45.488422
+----------------------------------
+Overall Run Time:            8:21:20.033971

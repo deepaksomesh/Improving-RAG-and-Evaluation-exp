@@ -6,7 +6,7 @@ from typing import List, Dict
 import logging
 
 # LlamaIndex imports
-from llama_index.core import VectorStoreIndex, StorageContext, QueryBundle
+from llama_index.core import VectorStoreIndex, StorageContext, QueryBundle, Settings
 from llama_index.core.schema import NodeWithScore, TextNode
 from llama_index.retrievers.bm25 import BM25Retriever
 from llama_index.core.embeddings import BaseEmbedding
@@ -284,37 +284,42 @@ class HybridRetrievalMethod(RetrievalMethod):
             print("Hybrid: No chunks created, skipping index creation.")
             return
 
-        # 1. Fetch embeddings using ai_embedding (utilizes cache)
-        stats_tracker.start_timer('embedding_generation')
-        chunk_contents = [chunk.content for chunk in all_chunks]  # These contents include summaries
-        model_config = self.retrieval_strategy.embedding_model
+        # 1. Fetch embeddings using ai_embedding (utilizes cache) only if we need them
+        use_vector = self.retrieval_strategy.fusion_weight > 0.0
+        embeddings = []
+        if use_vector:
+            stats_tracker.start_timer('embedding_generation')
+            chunk_contents = [chunk.content for chunk in all_chunks]  # These contents include summaries
+            model_config = self.retrieval_strategy.embedding_model
 
-        pbar = tqdm(total=len(chunk_contents), desc="Hybrid Embeddings", ncols=100)
+            pbar = tqdm(total=len(chunk_contents), desc="Hybrid Embeddings", ncols=100)
 
-        def progress_callback():
-            pbar.update(1)
+            def progress_callback():
+                pbar.update(1)
 
-        embeddings = await ai_embedding(
-            model=model_config,
-            texts=chunk_contents,
-            embedding_type=AIEmbeddingType.DOCUMENT,
-            callback=progress_callback,
-        )
-        pbar.close()
-        stats_tracker.stop_timer('embedding_generation')
+            embeddings = await ai_embedding(
+                model=model_config,
+                texts=chunk_contents,
+                embedding_type=AIEmbeddingType.DOCUMENT,
+                callback=progress_callback,
+            )
+            pbar.close()
+            stats_tracker.stop_timer('embedding_generation')
 
-        if len(embeddings) != len(all_chunks):
-            logger.error(
-                f"Hybrid Critical Error: Mismatch between chunks ({len(all_chunks)}) and embeddings ({len(embeddings)}) count.")
-            raise ValueError(f"Hybrid Error: Mismatch between number of chunks and obtained embeddings.")
+            if len(embeddings) != len(all_chunks):
+                logger.error(
+                    f"Hybrid Critical Error: Mismatch between chunks ({len(all_chunks)}) and embeddings ({len(embeddings)}) count.")
+                raise ValueError(f"Hybrid Error: Mismatch between number of chunks and obtained embeddings.")
 
         # 2. Create LlamaIndex TextNodes and INGEST IN BATCHES
-        print("Hybrid: Ingesting nodes into ChromaDB in batches...")
+        print("Hybrid: Creating nodes...")
+        if use_vector:
+            print("Hybrid: Ingesting nodes into ChromaDB in batches...")
 
         batch_size = 512
-        for i in tqdm(range(0, len(all_chunks), batch_size), desc="Ingesting to ChromaDB"):
+        for i in tqdm(range(0, len(all_chunks), batch_size), desc="Building nodes"):
             batch_chunks = all_chunks[i:i + batch_size]
-            batch_embeddings = embeddings[i:i + batch_size]
+            batch_embeddings = embeddings[i:i + batch_size] if use_vector else [None] * len(batch_chunks)
             batch_nodes = []
 
             for chunk, embedding in zip(batch_chunks, batch_embeddings):
@@ -327,30 +332,39 @@ class HybridRetrievalMethod(RetrievalMethod):
                         "original_span_start": chunk.span[0],
                         "original_span_end": chunk.span[1],
                     },
-                    embedding=embedding,
                 )
+                if use_vector and embedding is not None:
+                    node.embedding = embedding
                 batch_nodes.append(node)
 
             # Add the batch of nodes to the persistent vector store
-            await self.vector_store.async_add(batch_nodes)
+            if use_vector:
+                await self.vector_store.async_add(batch_nodes)
 
             # Also keep them for BM25 (in-memory)
             self._bm25_nodes.extend(batch_nodes)  # TODO: Integrate a persistent BM25 retriever (disk-based)
 
-        print(f"Hybrid: Finished ingesting {len(all_chunks)} nodes into ChromaDB.")
+        if use_vector:
+            print(f"Hybrid: Finished ingesting {len(all_chunks)} nodes into ChromaDB.")
 
         # 3. Set the global LlamaIndex embedding model (likely needed for query time)
-        print("Hybrid: Getting LlamaIndex embedding model instance...")
-        embed_model = self._get_llama_embed_model()
-        print("Query Embed Model:", str(embed_model))
+        embed_model = None
+        if use_vector:
+            print("Hybrid: Getting LlamaIndex embedding model instance...")
+            embed_model = self._get_llama_embed_model()
+            Settings.embed_model = embed_model
+            print("Query Embed Model:", str(embed_model))
 
         # 4. Build Vector Index from the persistent store
-        print("Hybrid: Building vector index from persistent ChromaDB store...")
-        self.vector_index = VectorStoreIndex.from_vector_store(
-            vector_store=self.vector_store,
-            embed_model=embed_model
-        )
-        print("Hybrid: Vector index built.")
+        if use_vector:
+            print("Hybrid: Building vector index from persistent ChromaDB store...")
+            self.vector_index = VectorStoreIndex.from_vector_store(
+                vector_store=self.vector_store,
+                embed_model=embed_model
+            )
+            print("Hybrid: Vector index built.")
+        else:
+            self.vector_index = None
 
         # 5. Build BM25 Retriever
         print("Hybrid: Building BM25 retriever...")
@@ -368,16 +382,15 @@ class HybridRetrievalMethod(RetrievalMethod):
         """Perform Hybrid retrieval: vector + bm25 + fusion + optional reranking."""
         # Explicitly set the embedding model on the global Settings object
         # before querying. The retriever will use this to embed the query string.
-        # Settings.embed_model = self._get_llama_embed_model()
-
-        if self.vector_index is None:
-            if self.vector_store.client.count() == 0:
-                print("Hybrid Query: No nodes available for querying (store is empty). Returning empty response.")
-                return QueryResponse(retrieved_snippets=[])
-            raise ValueError("Indices not synchronized. Call sync_all_documents first.")
-
         bm25_weight = 1 - self.retrieval_strategy.fusion_weight
         fusion_weight = {"bm25": bm25_weight, "vector": self.retrieval_strategy.fusion_weight}
+
+        if fusion_weight['vector'] > 0.0:
+            if self.vector_index is None:
+                if self.vector_store.client.count() == 0:
+                    print("Hybrid Query: No nodes available for querying (store is empty). Returning empty response.")
+                    return QueryResponse(retrieved_snippets=[])
+                raise ValueError("Indices not synchronized. Call sync_all_documents first.")
 
         tasks = []
         retriever_names = []

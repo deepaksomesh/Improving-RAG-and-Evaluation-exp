@@ -17,7 +17,7 @@ EMBEDDING_MODELS = [
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIGS_DIR = os.path.join(BASE_DIR, "configs")
 RESULTS_DIR = os.path.join(BASE_DIR, "results")
-BENCHMARK_SCRIPT = os.path.join(BASE_DIR, "run_benchmark_standard_updated.py")
+BENCHMARK_SCRIPT = os.path.join(BASE_DIR, "run_benchmark_standard_ablation.py")
 
 os.makedirs(CONFIGS_DIR, exist_ok=True)
 os.makedirs(RESULTS_DIR, exist_ok=True)
