@@ -663,7 +663,7 @@ async def main(args):
     print(f"Benchmark results will be saved to: {results_dir}")
 
     # Sweep alpha values
-    alpha_values = [0.75]
+    alpha_values = [0.25, 0.75]
 
     for alpha in alpha_values:
         alpha_results_dir = os.path.join(results_dir, f"alpha_{alpha}")

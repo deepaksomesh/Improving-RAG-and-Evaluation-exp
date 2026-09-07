@@ -237,6 +237,10 @@ class HybridRetrievalMethod(RetrievalMethod):
             )
         elif model_config.company == 'voyageai':
             embed_model = VoyageEmbedding(model_name=model_config.model, voyage_api_key=os.getenv("VOYAGEAI_API_KEY"))
+        elif model_config.company in ['google', 'openrouter']:
+            # We don't actually use this LlamaIndex model for embeddings (we manually call our ai.py wrapper)
+            # but LlamaIndex's VectorStoreIndex requires a valid BaseEmbedding object to initialize.
+            embed_model = OpenAIEmbedding(model="text-embedding-3-small", api_key="dummy_key_not_used")
         else:
             raise ValueError(f"Unsupported embedding company in HybridStrategy: {model_config.company}")
 

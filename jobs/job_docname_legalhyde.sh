@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=legalbench_crossencoder
-#SBATCH --output=/home/s4587243/Improving-RAG-and-Evaluation-exp/logs/legalbench_crossencoder_%j.out
-#SBATCH --error=/home/s4587243/Improving-RAG-and-Evaluation-exp/logs/legalbench_crossencoder_%j.err
+#SBATCH --output=/home/s4587243/Improving-RAG-and-Evaluation-exp/logs/legalbench_dhyde_hybrid_%j.out
+#SBATCH --error=/home/s4587243/Improving-RAG-and-Evaluation-exp/logs/legalbench_dhyde_hybrid_%j.err
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=32
@@ -53,7 +53,6 @@ export PYTHONPATH="src"
 echo "Running legalbenchrag benchmark with docname+legalHyde..."
 python benchmarks/legalbenchrag/run_benchmark_docname_legal_hyde_crux_hybrid.py \
     --retrieval-configs configs/hybrid_docname.json \
-    --cache-name docname_hyde_crux_hybrid_cache_mini \
-    --use-mini-dataset
+    --cache-name docname_hyde_crux_hybrid_cache_mini
 
 echo "Job finished: $(date)"
