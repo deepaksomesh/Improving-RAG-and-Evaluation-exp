@@ -108,7 +108,16 @@ async def get_chunks(  # Made async
     # Initialize a fast cache specifically for RCTS splits
     chunking_cache_dir = Path(os.environ.get("SAC_CACHE_DIR", Path.cwd() / "data" / "cache")) / "rcts_splits"
     os.makedirs(chunking_cache_dir, exist_ok=True)
-    rcts_cache = dc.Cache(str(chunking_cache_dir), size_limit=10 * (1024 ** 3))
+    
+    try:
+        rcts_cache = dc.Cache(str(chunking_cache_dir), size_limit=10 * (1024 ** 3))
+        _ = rcts_cache.get("test_key")
+    except Exception as e:
+        logger.warning(f"Corrupted chunking cache detected at {chunking_cache_dir} (Error: {e}). Wiping...")
+        import shutil
+        shutil.rmtree(chunking_cache_dir, ignore_errors=True)
+        os.makedirs(chunking_cache_dir, exist_ok=True)
+        rcts_cache = dc.Cache(str(chunking_cache_dir), size_limit=10 * (1024 ** 3))
 
     # Generate a unique cache key based on the strategy, document content, and summary state
     cache_key_hasher = hashlib.md5()
@@ -118,7 +127,12 @@ async def get_chunks(  # Made async
     cache_key_hasher.update(document.content.encode('utf-8'))
     cache_key = f"{document.file_path}_{cache_key_hasher.hexdigest()}"
 
-    cached_chunks = rcts_cache.get(cache_key)
+    cached_chunks = None
+    try:
+        cached_chunks = rcts_cache.get(cache_key)
+    except Exception as e:
+        logger.warning(f"Failed to read from diskcache: {e}")
+        
     if cached_chunks is not None:
         return [Chunk(**c) for c in cached_chunks]
 
@@ -185,6 +199,9 @@ async def get_chunks(  # Made async
             f"No chunks were generated for document {document.file_path} (len: {len(document.content)}) with strategy {strategy_name}, total_chunk_size {chunk_size}, len summary prefix {len_summary_prefix}).")
 
     # Save to diskcache before returning
-    rcts_cache.set(cache_key, [c.model_dump() for c in final_chunks])
+    try:
+        rcts_cache.set(cache_key, [c.model_dump() for c in final_chunks])
+    except Exception as e:
+        logger.warning(f"Failed to write to diskcache: {e}")
 
     return final_chunks

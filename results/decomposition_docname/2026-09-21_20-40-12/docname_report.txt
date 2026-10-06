@@ -1,0 +1,71 @@
+
+==============================================
+--- Running Config 1/1: configs/standard_rag.json ---
+Applying DocName augmentation override...
+Forcing retrieval to fetch K=128 candidates...
+Factory: Creating BaselineRetrievalMethod...
+DocNameBaseline: Calculating chunks using strategy 'rcts'...
+Executing 6710 queries for Pure HyDE evaluation...
+
+--- Candidate Generation vs Ranking Decomposition for standard_rag.json ---
+Dataset         | Gold spans | Gold in top-128 | Gold absent  | Below top-4  | Below top-16
+-------------------------------------------------------------------------------------
+contractnli     | 1389       | 1384            | 5            | 149          | 25          
+maud            | 2573       | 2395            | 178          | 1304         | 681         
+cuad            | 6239       | 6192            | 47           | 2806         | 936         
+privacy_qa      | 453        | 453             | 0            | 126          | 12          
+Overall         | 10654      | 10424           | 230          | 4385         | 1654        
+--- Post-Processing results for k=1 ---
+  Overall Avg Recall:     34.89%
+  Overall Avg Precision:  15.55%
+  Overall Avg F1-Score:   21.51%
+  Overall CRUX Coverage:  0.3740
+  Overall CRUX a-nDCG:    0.5319
+  Overall CRUX Density:   0.4687
+--- Post-Processing results for k=2 ---
+  Overall Avg Recall:     52.25%
+  Overall Avg Precision:  12.78%
+  Overall Avg F1-Score:   20.53%
+  Overall CRUX Coverage:  0.5431
+  Overall CRUX a-nDCG:    0.5723
+  Overall CRUX Density:   0.3758
+--- Post-Processing results for k=4 ---
+  Overall Avg Recall:     70.51%
+  Overall Avg Precision:  9.50%
+  Overall Avg F1-Score:   16.74%
+  Overall CRUX Coverage:  0.7089
+  Overall CRUX a-nDCG:    0.6557
+  Overall CRUX Density:   0.2716
+--- Post-Processing results for k=8 ---
+  Overall Avg Recall:     83.20%
+  Overall Avg Precision:  6.04%
+  Overall Avg F1-Score:   11.26%
+  Overall CRUX Coverage:  0.8229
+  Overall CRUX a-nDCG:    0.7052
+  Overall CRUX Density:   0.1680
+--- Post-Processing results for k=16 ---
+  Overall Avg Recall:     91.78%
+  Overall Avg Precision:  3.68%
+  Overall Avg F1-Score:   7.08%
+  Overall CRUX Coverage:  0.8978
+  Overall CRUX a-nDCG:    0.7369
+  Overall CRUX Density:   0.0980
+--- Post-Processing results for k=32 ---
+  Overall Avg Recall:     96.08%
+  Overall Avg Precision:  2.09%
+  Overall Avg F1-Score:   4.09%
+  Overall CRUX Coverage:  0.9390
+  Overall CRUX a-nDCG:    0.7505
+  Overall CRUX Density:   0.0526
+--- Post-Processing results for k=64 ---
+  Overall Avg Recall:     99.30%
+  Overall Avg Precision:  1.12%
+  Overall Avg F1-Score:   2.21%
+  Overall CRUX Coverage:  0.9686
+  Overall CRUX a-nDCG:    0.7589
+  Overall CRUX Density:   0.0277
+
+Decomposition summary saved to: results/decomposition_docname/2026-09-21_20-40-12/decomposition_summary.csv
+Overall Benchmark summary saved to: "results/decomposition_docname/2026-09-21_20-40-12/results_summary.csv"
+
+All experiments finished. Results saved in: results/decomposition_docname/2026-09-21_20-40-12

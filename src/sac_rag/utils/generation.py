@@ -124,7 +124,10 @@ class OpenAIGenerator(APIGenerator):
             limits=httpx.Limits(max_connections=100, max_keepalive_connections=20),
             follow_redirects=True
         )
-        self.client = AsyncOpenAI(api_key=api_key, base_url=base_url, http_client=self._shared_httpx_client_for_instance)
+        if base_url:
+            self.client = AsyncOpenAI(api_key=api_key, base_url=base_url)
+        else:
+            self.client = AsyncOpenAI(api_key=api_key)
 
     async def _get_completion(self, prompt: str, semaphore: asyncio.Semaphore, temperature: float,
                               max_new_tokens: int) -> str | None:

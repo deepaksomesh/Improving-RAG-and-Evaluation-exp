@@ -1,0 +1,23 @@
+
+==============================================
+--- Running Config 1/1: configs/default.json ---
+Forcing retrieval to fetch K=128 candidates...
+Factory: Creating BaselineRetrievalMethod...
+Baseline: Calculating chunks using strategy 'summary_rcts'...
+Baseline: Created 64046 chunks.
+Baseline: Start indexing embeddings...
+Baseline: Finished indexing 64046 embeddings.
+Executing 6710 queries for decomposition...
+
+--- Candidate Generation vs Ranking Decomposition for default.json ---
+Dataset         | Gold spans | Gold in top-128 | Gold absent  | Below top-4  | Below top-16
+-------------------------------------------------------------------------------------
+contractnli     | 1389       | 1316            | 73           | 306          | 140         
+maud            | 2573       | 2327            | 246          | 1355         | 837         
+cuad            | 6239       | 6215            | 24           | 2645         | 1025        
+privacy_qa      | 453        | 453             | 0            | 124          | 13          
+Overall         | 10654      | 10311           | 343          | 4430         | 2015        
+
+Decomposition summary saved to: results/decomposition/2026-09-21_15-53-47/decomposition_summary.csv
+
+All experiments finished.

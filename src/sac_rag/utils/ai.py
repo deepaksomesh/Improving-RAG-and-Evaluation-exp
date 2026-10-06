@@ -14,7 +14,6 @@ import anthropic
 import cohere
 import diskcache as dc
 import httpx
-import httpx2
 import openai
 import tiktoken
 import voyageai
@@ -161,19 +160,52 @@ class AIRerankModel(BaseModel):
                 return float('inf')
 
 
+import shutil
+
 os.makedirs(os.environ.get("SAC_CACHE_DIR", f"{Path.cwd()}/data/cache"), exist_ok=True)
-cache = dc.Cache(
-    os.environ.get("SAC_CACHE_DIR", f"{Path.cwd()}/data/cache") + "/ai_cache.db",
-    size_limit=50 * (1024 ** 3)  # 50 GB size limit to prevent evicting massive corpus embeddings
-)
+_cache_instance = None
+_current_db_name = "ai_cache"
+
+def get_cache() -> dc.Cache:
+    global _cache_instance
+    if _cache_instance is None:
+        cache_dir = os.environ.get("SAC_CACHE_DIR", f"{Path.cwd()}/data/cache") + f"/{_current_db_name}.db"
+        try:
+            _cache_instance = dc.Cache(
+                cache_dir,
+                size_limit=50 * (1024 ** 3)  # 50 GB
+            )
+        except Exception as e:
+            if "file is not a database" in str(e) or "database disk image is malformed" in str(e) or "disk I/O error" in str(e):
+                import shutil
+                print(f"Warning: Corrupted diskcache detected at {cache_dir}. Wiping and recreating...")
+                if os.path.isdir(cache_dir):
+                    shutil.rmtree(cache_dir, ignore_errors=True)
+                elif os.path.isfile(cache_dir):
+                    os.remove(cache_dir)
+                _cache_instance = dc.Cache(cache_dir, size_limit=50 * (1024 ** 3))
+            else:
+                raise
+    return _cache_instance
+
+# For backwards compatibility where `ai.cache.get()` is used directly
+class _CacheProxy:
+    def get(self, *args, **kwargs): return get_cache().get(*args, **kwargs)
+    def set(self, *args, **kwargs): return get_cache().set(*args, **kwargs)
+    def delete(self, *args, **kwargs): return get_cache().delete(*args, **kwargs)
+    def __contains__(self, key): return key in get_cache()
+    def close(self): 
+        if _cache_instance: _cache_instance.close()
+
+cache = _CacheProxy()
 
 def set_ai_cache_name(db_name: str):
     """Dynamically switch the diskcache database file name."""
-    global cache
-    cache = dc.Cache(
-        os.environ.get("SAC_CACHE_DIR", f"{Path.cwd()}/data/cache") + f"/{db_name}.db",
-        size_limit=50 * (1024 ** 3)
-    )
+    global _cache_instance, _current_db_name
+    _current_db_name = db_name
+    if _cache_instance is not None:
+        _cache_instance.close()
+        _cache_instance = None
 
 RATE_LIMIT_RATIO = 0.95
 
@@ -187,8 +219,7 @@ class AIConnection:
     sync_anthropic_client: Anthropic
 
     shared_httpx_async_client_for_supported_libs: httpx.AsyncClient
-    _anthropic_httpx_async_client: httpx2.AsyncClient
-    _sync_anthropic_http_client: httpx2.Client
+    _sync_anthropic_http_client: httpx.Client
 
     # Instance-level semaphores
     openai_semaphore_instance: asyncio.Semaphore
@@ -202,20 +233,14 @@ class AIConnection:
             limits=httpx.Limits(max_connections=100, max_keepalive_connections=20),
             follow_redirects=True
         )
-        self._anthropic_httpx_async_client = httpx2.AsyncClient(
-            timeout=httpx2.Timeout(180.0, connect=10.0, read=160.0),
-            limits=httpx2.Limits(max_connections=100, max_keepalive_connections=20),
-            follow_redirects=True
-        )
-        self._sync_anthropic_http_client = httpx2.Client(
-            timeout=httpx2.Timeout(180.0, connect=10.0, read=160.0),
-            limits=httpx2.Limits(max_connections=100, max_keepalive_connections=20),
+        self._sync_anthropic_http_client = httpx.Client(
+            timeout=httpx.Timeout(180.0, connect=10.0, read=160.0),
+            limits=httpx.Limits(max_connections=100, max_keepalive_connections=20),
             follow_redirects=True
         )
 
         openai_kwargs = {
             "api_key": credentials.ai.openai_api_key.get_secret_value(),
-            "http_client": self.shared_httpx_async_client_for_supported_libs
         }
         if credentials.ai.openai_base_url:
             openai_kwargs["base_url"] = credentials.ai.openai_base_url
@@ -226,22 +251,18 @@ class AIConnection:
         if credentials.ai.openai_openrouter_api_key:
             openrouter_kwargs = {
                 "api_key": credentials.ai.openai_openrouter_api_key.get_secret_value(),
-                "http_client": self.shared_httpx_async_client_for_supported_libs
             }
             if credentials.ai.openrouter_base_url:
                 openrouter_kwargs["base_url"] = credentials.ai.openrouter_base_url
             self.openrouter_client = AsyncOpenAI(**openrouter_kwargs)
         self.anthropic_client = AsyncAnthropic(
-            api_key=credentials.ai.anthropic_api_key.get_secret_value(),
-            http_client=self._anthropic_httpx_async_client
+            api_key=credentials.ai.anthropic_api_key.get_secret_value()
         )
         self.sync_anthropic_client = Anthropic(
-            api_key=credentials.ai.anthropic_api_key.get_secret_value(),
-            http_client=self._sync_anthropic_http_client
+            api_key=credentials.ai.anthropic_api_key.get_secret_value()
         )
         self.cohere_client = cohere.AsyncClient(
-            api_key=credentials.ai.cohere_api_key.get_secret_value(),
-            httpx_client=self.shared_httpx_async_client_for_supported_libs
+            api_key=credentials.ai.cohere_api_key.get_secret_value()
         )
         self.voyageai_client = voyageai.AsyncClient(
             api_key=credentials.ai.voyageai_api_key.get_secret_value()
@@ -265,11 +286,6 @@ class AIConnection:
                 not self._sync_anthropic_http_client.is_closed:
             logger.debug("Closing sync httpx client for Anthropic.")
             self._sync_anthropic_http_client.close()
-
-        if self._anthropic_httpx_async_client and \
-                not self._anthropic_httpx_async_client.is_closed:
-            logger.debug("Closing async httpx client for Anthropic.")
-            await self._anthropic_httpx_async_client.aclose()
 
 
 ai_connections: dict[asyncio.AbstractEventLoop, AIConnection] = {}

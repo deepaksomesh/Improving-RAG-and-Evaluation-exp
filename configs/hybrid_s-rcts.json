@@ -14,13 +14,13 @@
     "use_cache": true
   },
   "embedding_model": {
-    "company": "openai",
-    "model": "text-embedding-3-large"
+    "company": "google",
+    "model": "gemini-embedding-001"
   },
   "embedding_top_k": 128,
   "bm25_top_k": 128,
   "fusion_top_k": 64,
-  "fusion_weight": 1.0,
+  "fusion_weight": 0.5,
   "rerank_model": null,
   "rerank_top_k": [1, 2, 4, 8, 16, 32, 64],
   "token_limit": null

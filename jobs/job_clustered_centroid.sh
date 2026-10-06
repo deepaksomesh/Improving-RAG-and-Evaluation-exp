@@ -51,7 +51,7 @@ EOF
 export PYTHONPATH="src"
 
 echo "Running legalbenchrag benchmark ablations with just document centroid approach..."
-python benchmarks/legalbenchrag/run_benchmark_clustered_centroid_pure.py \
+python benchmarks/legalbenchrag/run_benchmark_mini_clustered_centroid_pure.py \
     --retrieval-configs configs/standard_rag.json \
     --cache-name clustered_centroid
 

@@ -1,0 +1,187 @@
+
+==============================================
+--- Running Config 1/1: configs/standard_rag.json ---
+Applying DocName augmentation override...
+Forcing retrieval to fetch K=256 candidates...
+Factory: Creating BaselineRetrievalMethod...
+DocNameBaseline: Calculating chunks using strategy 'rcts'...
+Executing 6710 queries for DocName + Legal Context HyDE evaluation...
+
+--- Candidate Generation vs Ranking Decomposition for standard_rag.json (Var: Q) ---
+Dataset         | Gold spans | Gold in top-256 | Gold absent  | Below top-4  | Below top-16
+-------------------------------------------------------------------------------------
+contractnli     | 1389       | 1387            | 2            | 152          | 28          
+maud            | 2573       | 2526            | 47           | 1435         | 812         
+cuad            | 6239       | 6225            | 14           | 2839         | 969         
+privacy_qa      | 453        | 453             | 0            | 126          | 12          
+Overall         | 10654      | 10591           | 63           | 4552         | 1821        
+--- Post-Processing results for k=1 (Var: Q) ---
+  Overall Avg Recall:     34.89%
+  Overall Avg Precision:  15.55%
+  Overall Avg F1-Score:   21.51%
+  Overall CRUX Coverage:  0.3740
+  Overall CRUX a-nDCG:    0.5319
+  Overall CRUX Density:   0.4687
+--- Post-Processing results for k=2 (Var: Q) ---
+  Overall Avg Recall:     52.25%
+  Overall Avg Precision:  12.78%
+  Overall Avg F1-Score:   20.53%
+  Overall CRUX Coverage:  0.5431
+  Overall CRUX a-nDCG:    0.5723
+  Overall CRUX Density:   0.3758
+--- Post-Processing results for k=4 (Var: Q) ---
+  Overall Avg Recall:     70.51%
+  Overall Avg Precision:  9.50%
+  Overall Avg F1-Score:   16.74%
+  Overall CRUX Coverage:  0.7089
+  Overall CRUX a-nDCG:    0.6557
+  Overall CRUX Density:   0.2716
+--- Post-Processing results for k=8 (Var: Q) ---
+  Overall Avg Recall:     83.20%
+  Overall Avg Precision:  6.04%
+  Overall Avg F1-Score:   11.26%
+  Overall CRUX Coverage:  0.8229
+  Overall CRUX a-nDCG:    0.7052
+  Overall CRUX Density:   0.1680
+--- Post-Processing results for k=16 (Var: Q) ---
+  Overall Avg Recall:     91.78%
+  Overall Avg Precision:  3.68%
+  Overall Avg F1-Score:   7.08%
+  Overall CRUX Coverage:  0.8978
+  Overall CRUX a-nDCG:    0.7369
+  Overall CRUX Density:   0.0980
+--- Post-Processing results for k=32 (Var: Q) ---
+  Overall Avg Recall:     96.08%
+  Overall Avg Precision:  2.09%
+  Overall Avg F1-Score:   4.09%
+  Overall CRUX Coverage:  0.9390
+  Overall CRUX a-nDCG:    0.7505
+  Overall CRUX Density:   0.0526
+--- Post-Processing results for k=64 (Var: Q) ---
+  Overall Avg Recall:     99.30%
+  Overall Avg Precision:  1.12%
+  Overall Avg F1-Score:   2.21%
+  Overall CRUX Coverage:  0.9686
+  Overall CRUX a-nDCG:    0.7589
+  Overall CRUX Density:   0.0277
+
+--- Candidate Generation vs Ranking Decomposition for standard_rag.json (Var: H) ---
+Dataset         | Gold spans | Gold in top-256 | Gold absent  | Below top-4  | Below top-16
+-------------------------------------------------------------------------------------
+contractnli     | 1389       | 867             | 522          | 800          | 679         
+maud            | 2573       | 1067            | 1506         | 941          | 831         
+cuad            | 6239       | 3617            | 2622         | 2807         | 2049        
+privacy_qa      | 453        | 431             | 22           | 234          | 94          
+Overall         | 10654      | 5982            | 4672         | 4782         | 3653        
+--- Post-Processing results for k=1 (Var: H) ---
+  Overall Avg Recall:     8.09%
+  Overall Avg Precision:  4.70%
+  Overall Avg F1-Score:   5.94%
+  Overall CRUX Coverage:  0.0980
+  Overall CRUX a-nDCG:    0.1663
+  Overall CRUX Density:   0.1365
+--- Post-Processing results for k=2 (Var: H) ---
+  Overall Avg Recall:     12.22%
+  Overall Avg Precision:  3.81%
+  Overall Avg F1-Score:   5.81%
+  Overall CRUX Coverage:  0.1390
+  Overall CRUX a-nDCG:    0.1597
+  Overall CRUX Density:   0.1082
+--- Post-Processing results for k=4 (Var: H) ---
+  Overall Avg Recall:     17.50%
+  Overall Avg Precision:  2.87%
+  Overall Avg F1-Score:   4.94%
+  Overall CRUX Coverage:  0.1872
+  Overall CRUX a-nDCG:    0.1811
+  Overall CRUX Density:   0.0812
+--- Post-Processing results for k=8 (Var: H) ---
+  Overall Avg Recall:     23.73%
+  Overall Avg Precision:  2.03%
+  Overall Avg F1-Score:   3.74%
+  Overall CRUX Coverage:  0.2463
+  Overall CRUX a-nDCG:    0.2085
+  Overall CRUX Density:   0.0568
+--- Post-Processing results for k=16 (Var: H) ---
+  Overall Avg Recall:     30.87%
+  Overall Avg Precision:  1.31%
+  Overall Avg F1-Score:   2.52%
+  Overall CRUX Coverage:  0.3125
+  Overall CRUX a-nDCG:    0.2320
+  Overall CRUX Density:   0.0370
+--- Post-Processing results for k=32 (Var: H) ---
+  Overall Avg Recall:     38.32%
+  Overall Avg Precision:  0.82%
+  Overall Avg F1-Score:   1.61%
+  Overall CRUX Coverage:  0.3835
+  Overall CRUX a-nDCG:    0.2518
+  Overall CRUX Density:   0.0228
+--- Post-Processing results for k=64 (Var: H) ---
+  Overall Avg Recall:     46.19%
+  Overall Avg Precision:  0.48%
+  Overall Avg F1-Score:   0.96%
+  Overall CRUX Coverage:  0.4635
+  Overall CRUX a-nDCG:    0.2686
+  Overall CRUX Density:   0.0132
+
+--- Candidate Generation vs Ranking Decomposition for standard_rag.json (Var: Q+H) ---
+Dataset         | Gold spans | Gold in top-256 | Gold absent  | Below top-4  | Below top-16
+-------------------------------------------------------------------------------------
+contractnli     | 1389       | 1383            | 6            | 233          | 74          
+maud            | 2573       | 2507            | 66           | 1190         | 572         
+cuad            | 6239       | 6217            | 22           | 2385         | 846         
+privacy_qa      | 453        | 453             | 0            | 114          | 10          
+Overall         | 10654      | 10560           | 94           | 3922         | 1502        
+--- Post-Processing results for k=1 (Var: Q+H) ---
+  Overall Avg Recall:     41.00%
+  Overall Avg Precision:  19.83%
+  Overall Avg F1-Score:   26.73%
+  Overall CRUX Coverage:  0.4420
+  Overall CRUX a-nDCG:    0.6510
+  Overall CRUX Density:   0.5557
+--- Post-Processing results for k=2 (Var: Q+H) ---
+  Overall Avg Recall:     57.52%
+  Overall Avg Precision:  15.45%
+  Overall Avg F1-Score:   24.36%
+  Overall CRUX Coverage:  0.5915
+  Overall CRUX a-nDCG:    0.6558
+  Overall CRUX Density:   0.4195
+--- Post-Processing results for k=4 (Var: Q+H) ---
+  Overall Avg Recall:     74.55%
+  Overall Avg Precision:  10.41%
+  Overall Avg F1-Score:   18.27%
+  Overall CRUX Coverage:  0.7382
+  Overall CRUX a-nDCG:    0.7153
+  Overall CRUX Density:   0.2887
+--- Post-Processing results for k=8 (Var: Q+H) ---
+  Overall Avg Recall:     86.20%
+  Overall Avg Precision:  6.27%
+  Overall Avg F1-Score:   11.69%
+  Overall CRUX Coverage:  0.8444
+  Overall CRUX a-nDCG:    0.7621
+  Overall CRUX Density:   0.1772
+--- Post-Processing results for k=16 (Var: Q+H) ---
+  Overall Avg Recall:     93.32%
+  Overall Avg Precision:  3.57%
+  Overall Avg F1-Score:   6.87%
+  Overall CRUX Coverage:  0.9117
+  Overall CRUX a-nDCG:    0.7891
+  Overall CRUX Density:   0.1004
+--- Post-Processing results for k=32 (Var: Q+H) ---
+  Overall Avg Recall:     97.40%
+  Overall Avg Precision:  1.95%
+  Overall Avg F1-Score:   3.82%
+  Overall CRUX Coverage:  0.9517
+  Overall CRUX a-nDCG:    0.8023
+  Overall CRUX Density:   0.0537
+--- Post-Processing results for k=64 (Var: Q+H) ---
+  Overall Avg Recall:     99.98%
+  Overall Avg Precision:  1.03%
+  Overall Avg F1-Score:   2.03%
+  Overall CRUX Coverage:  0.9758
+  Overall CRUX a-nDCG:    0.8090
+  Overall CRUX Density:   0.0279
+
+Decomposition summary saved to: results/decomposition_docname_legal_hyde/2026-10-04_12-34-23/decomposition_summary.csv
+Overall Benchmark summary saved to: "results/decomposition_docname_legal_hyde/2026-10-04_12-34-23/results_summary.csv"
+
+All experiments finished. Results saved in: results/decomposition_docname_legal_hyde/2026-10-04_12-34-23

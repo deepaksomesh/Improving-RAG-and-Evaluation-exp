@@ -11,6 +11,6 @@ def create_retriever(strategy_config: AnyRetrievalConfig, db_name: str | None = 
         return BaselineRetrievalMethod(retrieval_strategy=strategy_config, db_name=db_name)
     elif isinstance(strategy_config, HybridStrategy):
         print("Factory: Creating HybridRetrievalMethod...")
-        return HybridRetrievalMethod(retrieval_strategy=strategy_config)
+        return HybridRetrievalMethod(retrieval_strategy=strategy_config, db_name=db_name)
     else:
         raise TypeError(f"Unhandled strategy configuration type: {type(strategy_config)}")

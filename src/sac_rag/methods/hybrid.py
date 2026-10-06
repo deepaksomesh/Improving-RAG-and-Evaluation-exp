@@ -18,7 +18,7 @@ from llama_index.embeddings.huggingface import HuggingFaceEmbedding
 from llama_index.embeddings.cohere import CohereEmbedding
 from llama_index.embeddings.voyageai import VoyageEmbedding
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from tqdm.asyncio import tqdm
 
 from sac_rag.data_models import (
@@ -49,7 +49,10 @@ class HybridStrategy(BaseModel):
     embedding_top_k: int
     bm25_top_k: int
     fusion_top_k: int
-    fusion_weight: float
+    fusion_weight: float = Field(
+        ..., ge=0.0, le=1.0,
+        description="Dense retrieval weight; BM25 uses 1 - fusion_weight.",
+    )
     rerank_model: AIRerankModel | None
     rerank_top_k: List[int]
     token_limit: int | None  # TODO: Not used yet.
@@ -135,23 +138,42 @@ class HybridRetrievalMethod(RetrievalMethod):
     storage_context: StorageContext
     vector_index: VectorStoreIndex | None
 
-    def __init__(self, retrieval_strategy: HybridStrategy):
+    def __init__(self, retrieval_strategy: HybridStrategy, db_name: str | None = None):
         self.retrieval_strategy = retrieval_strategy
+        self.db_name = db_name
+        self.is_ephemeral = (db_name is None)
         self.documents = {}
         self.bm25_retriever = None
         self._llama_embed_model = None
         self.vector_index = None
         self._bm25_nodes: list[TextNode] = []
 
-        # Create a persistent client
-        db = chromadb.PersistentClient(path="./data/cache/hybrid_chroma_db")
+        # Oracle retrievers are short-lived; keep their ChromaDB collections in memory.
+        chroma_cache_dir = "./data/cache/hybrid_chroma_db"
+        if self.is_ephemeral:
+            db = chromadb.EphemeralClient()
+            collection_name = f"ephemeral_{os.getpid()}_{id(self)}"
+            chroma_collection = db.get_or_create_collection(collection_name)
+        else:
+            try:
+                db = chromadb.PersistentClient(path=chroma_cache_dir)
+                collection_name = f"{self.db_name}_{self._get_unique_collection_name(retrieval_strategy)}"
+                chroma_collection = db.get_or_create_collection(collection_name)
+            except Exception as e:
+                if "disk I/O error" in str(e) or "database disk image is malformed" in str(e):
+                    print(f"Hybrid: Corrupted ChromaDB detected at {chroma_cache_dir}. Wiping and recreating...")
+                    import shutil
+                    shutil.rmtree(chroma_cache_dir, ignore_errors=True)
+                    os.makedirs(chroma_cache_dir, exist_ok=True)
+                    db = chromadb.PersistentClient(path=chroma_cache_dir)
+                    collection_name = f"{self.db_name}_{self._get_unique_collection_name(retrieval_strategy)}"
+                    chroma_collection = db.get_or_create_collection(collection_name)
+                else:
+                    raise
 
-        # Get or create a collection (like a table in a database)
-        # We can name it based on key strategy parameters to avoid conflicts
-        collection_name = self._get_unique_collection_name(retrieval_strategy)
-
+        self.chroma_client = db
+        self.collection_name = collection_name
         print(f"Hybrid: Using ChromaDB collection: {collection_name}")
-        chroma_collection = db.get_or_create_collection(collection_name)
 
         # Assign the vector store to the instance
         self.vector_store = ChromaVectorStore(chroma_collection=chroma_collection)
@@ -197,7 +219,7 @@ class HybridRetrievalMethod(RetrievalMethod):
         # Enforce length limit (3-63 chars)
         # We trim from the middle if too long, preserving the start and end
         if len(sanitized_name) > 63:
-            sanitized_name = sanitized_name[:31] + ".." + sanitized_name[-30:]
+            sanitized_name = sanitized_name[:30] + "_" + sanitized_name[-30:]
 
         return sanitized_name.lower()
 
@@ -341,12 +363,13 @@ class HybridRetrievalMethod(RetrievalMethod):
                     node.embedding = embedding
                 batch_nodes.append(node)
 
-            # Add the batch of nodes to the persistent vector store
+            # Add the batch of nodes to the vector store.
             if use_vector:
                 await self.vector_store.async_add(batch_nodes)
 
-            # Also keep them for BM25 (in-memory)
-            self._bm25_nodes.extend(batch_nodes)  # TODO: Integrate a persistent BM25 retriever (disk-based)
+            # Also keep them for BM25 (in-memory) when that retriever is enabled.
+            if self.retrieval_strategy.fusion_weight < 1.0:
+                self._bm25_nodes.extend(batch_nodes)
 
         if use_vector:
             print(f"Hybrid: Finished ingesting {len(all_chunks)} nodes into ChromaDB.")
@@ -359,7 +382,7 @@ class HybridRetrievalMethod(RetrievalMethod):
             Settings.embed_model = embed_model
             print("Query Embed Model:", str(embed_model))
 
-        # 4. Build Vector Index from the persistent store
+        # 4. Build Vector Index from the vector store.
         if use_vector:
             print("Hybrid: Building vector index from persistent ChromaDB store...")
             self.vector_index = VectorStoreIndex.from_vector_store(
@@ -370,9 +393,13 @@ class HybridRetrievalMethod(RetrievalMethod):
         else:
             self.vector_index = None
 
-        # 5. Build BM25 Retriever
+        # 5. Build BM25 Retriever only when it contributes to retrieval.
         print("Hybrid: Building BM25 retriever...")
-        if not self._bm25_nodes:
+        if self.retrieval_strategy.fusion_weight == 1.0:
+            self.bm25_retriever = None
+            self._bm25_nodes = []
+            print("Hybrid: Skipping BM25 retriever because its fusion weight is zero.")
+        elif not self._bm25_nodes:
             print("Hybrid: WARNING: No nodes for BM25.")
             self.bm25_retriever = None
         else:
@@ -494,4 +521,9 @@ class HybridRetrievalMethod(RetrievalMethod):
         self.bm25_retriever = None
         self._llama_embed_model = None
         self._bm25_nodes = []
+        if getattr(self, 'is_ephemeral', False):
+            try:
+                self.chroma_client.delete_collection(self.collection_name)
+            except Exception as e:
+                logger.warning(f"Hybrid: Could not delete ephemeral collection {self.collection_name}: {e}")
         print("Hybrid: Cleanup complete.")

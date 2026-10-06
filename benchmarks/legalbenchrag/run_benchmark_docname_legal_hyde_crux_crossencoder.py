@@ -15,7 +15,6 @@ import re
 
 from sac_rag.data_models import Benchmark, Document, QAGroundTruth, RetrievalMethod, RetrievedSnippet
 from sac_rag.utils.credentials import credentials
-from sac_rag.utils.hyde import generate_legal_hypothesis
 from sac_rag.utils.config_loader import load_strategy_from_file
 from sac_rag.utils.retriever_factory import create_retriever
 from sac_rag.methods.baseline import BaselineRetrievalStrategy, BaselineRetrievalMethod, serialize_f32, EmbeddingInfo
@@ -353,72 +352,23 @@ def evaluate_crux_deterministic(qa_gt, retrieved_snippets, k_values):
 # Global variable to hold the model, will be initialized in main()
 cross_encoder_model = None
 
-class ONNXCrossEncoder:
-    """Wrapper to load and run ONNX quantized models using Optimum."""
+class HFCrossEncoder:
+    """Wrapper to load and run standard Huggingface CrossEncoder models using sentence-transformers."""
     def __init__(self, model_name: str, max_length: int = 512):
-        from transformers import AutoTokenizer
         try:
-            from optimum.onnxruntime import ORTModelForSequenceClassification
+            from sentence_transformers import CrossEncoder
         except ImportError:
-            raise ImportError("Please install optimum: `pip install optimum[onnxruntime-gpu]` to run this ONNX model efficiently.")
+            raise ImportError("Please install sentence-transformers: `pip install sentence-transformers`")
         
         self.max_length = max_length
-        print(f"Downloading/Loading tokenizer for {model_name}...")
-        self.tokenizer = AutoTokenizer.from_pretrained(model_name)
-        
-        print(f"Downloading/Loading Optimum ONNX model for {model_name}...")
-        # Since this is an INT8 quantized model designed for Web/CPU, we explicitly use CPUExecutionProvider
-        # to avoid the catastrophic 91-node Memcpy GPU-CPU ping-pong overhead.
-        self.model = ORTModelForSequenceClassification.from_pretrained(
-            model_name, 
-            subfolder="onnx",
-            file_name="model_quantized.onnx",
-            provider="CPUExecutionProvider"
-        )
+        print(f"Downloading/Loading HuggingFace CrossEncoder model {model_name}...")
+        self.model = CrossEncoder(model_name, max_length=max_length, trust_remote_code=True)
         
     def predict(self, pairs):
-        import numpy as np
-        import torch
-        import gc
-        
         if not pairs:
+            import numpy as np
             return np.array([])
-            
-        # Because we are running on CPU without ping-pong overhead, we can use a huge batch size.
-        # This will fully utilize the multi-core CPU of the ALICE cluster.
-        batch_size = 64
-        all_scores = []
-        
-        for i in range(0, len(pairs), batch_size):
-            batch = pairs[i:i+batch_size]
-            encoded = self.tokenizer(
-                batch, padding=True, truncation=True, max_length=self.max_length, return_tensors="pt"
-            )
-            
-            with torch.no_grad():
-                outputs = self.model(**encoded)
-                logits = outputs.logits
-                
-                if logits.ndim == 2 and logits.shape[1] == 1:
-                    batch_scores = logits.squeeze(-1)
-                elif logits.ndim == 2 and logits.shape[1] > 1:
-                    batch_scores = logits[:, 1]
-                else:
-                    batch_scores = logits
-                    
-                # Move back to CPU and convert to numpy
-                batch_scores = batch_scores.cpu().numpy()
-                
-                if np.isscalar(batch_scores) or batch_scores.ndim == 0:
-                    batch_scores = [float(batch_scores)]
-                    
-                all_scores.extend(batch_scores)
-                
-            del outputs
-            del logits
-            del encoded
-            
-        return np.array(all_scores)
+        return self.model.predict(pairs)
 
 # --- Core Benchmark Execution Logic ---
 
@@ -463,18 +413,16 @@ async def run_strategy(
                     break
             
             try:
-                # First Stage: DocName + Legal-HyDE
-                hypothesis = await generate_legal_hypothesis(qa_gt.query, dataset_name)
-                combined_query = f"{qa_gt.query}\n\n{hypothesis}"
-                query_response = await retriever.query(combined_query)
+                # First Stage: DocName Retrieval (No HyDE)
+                query_response = await retriever.query(qa_gt.query)
                 first_stage_snippets = query_response.retrieved_snippets
 
                 # Second Stage: CrossEncoder Reranking
                 if not first_stage_snippets:
                     retrieved_snippets = []
                 else:
-                    # Give the Cross-Encoder the combined query (Query + Legal-HyDE hypothesis)
-                    cross_inp = [[combined_query, chunk.full_chunk_text] for chunk in first_stage_snippets]
+                    # Give the Cross-Encoder just the raw query to save tokens
+                    cross_inp = [[qa_gt.query, chunk.full_chunk_text] for chunk in first_stage_snippets]
                     
                     # We run predict inside a lock so multiple concurrent queries don't crash the GPU
                     async with cross_encoder_lock:
@@ -788,10 +736,10 @@ async def main(args):
     os.environ["COHERE_API_KEY"] = credentials.ai.cohere_api_key.get_secret_value()
     os.environ["VOYAGEAI_API_KEY"] = credentials.ai.voyageai_api_key.get_secret_value()
 
-    # Pre-load the ONNX CrossEncoder model once before the concurrent loops start
+    # Pre-load the HuggingFace CrossEncoder model once before the concurrent loops start
     global cross_encoder_model
-    print("Loading ONNX CrossEncoder model datgacon/cuad-cross-encoder-v11...")
-    cross_encoder_model = ONNXCrossEncoder("datgacon/cuad-cross-encoder-v11", max_length=512)
+    print("Loading HuggingFace CrossEncoder model lxyuan/LegalBenchRAG-Ettin-150M-Reranker...")
+    cross_encoder_model = HFCrossEncoder("lxyuan/LegalBenchRAG-Ettin-150M-Reranker", max_length=512)
     
     # 1. Setup and load all data once
     stats_tracker.start_timer('data_setup')
