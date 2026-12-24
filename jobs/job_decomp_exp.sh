@@ -1,12 +1,12 @@
 #!/bin/bash
 #SBATCH --job-name=legalbench_crossencoder
-#SBATCH --output=/home/s4587243/Improving-RAG-and-Evaluation-exp/logs/legalbench_decomp_sac_%j.out
-#SBATCH --error=/home/s4587243/Improving-RAG-and-Evaluation-exp/logs/legalbench_decomp_sac_%j.err
+#SBATCH --output=/home/s4587243/Improving-RAG-and-Evaluation-exp/logs/legalbench_decomp_sac_stripped_%j.out
+#SBATCH --error=/home/s4587243/Improving-RAG-and-Evaluation-exp/logs/legalbench_decomp_sac_stripped_%j.err
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=32
 #SBATCH --mem=40G
-#SBATCH --time=32:00:00
+#SBATCH --time=48:00:00
 #SBATCH --partition=gpu-mig-40g
 #SBATCH --gres=gpu:4g.40gb:1
 
@@ -50,8 +50,8 @@ EOF
 # ==========================================
 export PYTHONPATH="src"
 
-echo "Running legalbenchrag benchmark SAC with oracle document..."
-python benchmarks/legalbenchrag/run_decomposition_experiment.py -rc configs/default.json --cache-name decomp_sac
+echo "Running legalbenchrag benchmark SAC queries stripped..."
+python benchmarks/legalbenchrag/run_decomposition_experiment_stripped.py -rc configs/default.json --cache-name decomp_sac
 
 
 echo "Job finished: $(date)"

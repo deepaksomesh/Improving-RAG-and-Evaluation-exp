@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=legalbench_crossencoder
-#SBATCH --output=/home/s4587243/Improving-RAG-and-Evaluation-exp/logs/legalbench_decomp_hyde_pure_ablation_%j.out
-#SBATCH --error=/home/s4587243/Improving-RAG-and-Evaluation-exp/logs/legalbench_decomp_hyde_pure_ablation%j.err
+#SBATCH --output=/home/s4587243/Improving-RAG-and-Evaluation-exp/logs/legalbench_decomp_sac_hyde_pure_ablation_%j.out
+#SBATCH --error=/home/s4587243/Improving-RAG-and-Evaluation-exp/logs/legalbench_decomp_sac_hyde_pure_ablation%j.err
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=32
@@ -50,8 +50,8 @@ EOF
 # ==========================================
 export PYTHONPATH="src"
 
-echo "Running legalbenchrag benchmark SAC with oracle document..."
-python benchmarks/legalbenchrag/run_decomposition_pure_hyde_ablation.py -rc configs/standard_rag.json --cache-name decomp_pure_hyde
+echo "Running legalbenchrag benchmark SAC with hyde..."
+python benchmarks/legalbenchrag/run_decomposition_pure_hyde_ablation.py -rc configs/default.json --cache-name decomp_sac
 
 
 echo "Job finished: $(date)"

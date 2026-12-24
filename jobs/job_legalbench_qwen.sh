@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=legalbench_qwen
-#SBATCH --output=/home/s4587243/Improving-RAG-and-Evaluation-exp/logs/legalbench_qwen_%j.out
-#SBATCH --error=/home/s4587243/Improving-RAG-and-Evaluation-exp/logs/legalbench_qwen_%j.err
+#SBATCH --output=/home/s4587243/Improving-RAG-and-Evaluation-exp/logs/legalbench_qwen_doc_hyde_setwise_%j.out
+#SBATCH --error=/home/s4587243/Improving-RAG-and-Evaluation-exp/logs/legalbench_qwen_doc_hyde_setwise_%j.err
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
@@ -29,7 +29,7 @@ cd /home/s4587243/Improving-RAG-and-Evaluation-exp
 # ==========================================
 # 1. Start vLLM server using qwen_env
 # ==========================================
-conda activate qwen_env
+conda activate legal_rag
 echo "Starting vLLM server in the background..."
 
 export LD_LIBRARY_PATH=$CONDA_PREFIX/lib:$LD_LIBRARY_PATH
@@ -73,7 +73,7 @@ EOF
 export PYTHONPATH="src"
 
 echo "Running legalbenchrag benchmark..."
-python benchmarks/legalbenchrag/run_benchmark_docname_legal_hyde_crux_setwise.py --retrieval-configs configs/standard_rag.json --use-mini-dataset
+python benchmarks/legalbenchrag/run_benchmark_docname_legal_hyde_crux_setwise.py --retrieval-configs configs/standard_rag.json --cache-name decomp_docname
 
 echo "Job finished: $(date)"
 

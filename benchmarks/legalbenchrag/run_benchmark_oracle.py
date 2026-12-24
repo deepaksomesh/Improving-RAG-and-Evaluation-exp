@@ -169,63 +169,57 @@ async def run_strategy(
         config_basename: str = "",
         run_index: int = 0
 ) -> Dict[int, BenchmarkResult]:
-    """Run Oracle queries, reusing one index for each unique oracle document set."""
+    """Executes a benchmark run for a given retriever and test set for multiple top-k-values using Oracle Mode."""
     
     final_k_values = strat.rerank_top_k
     if not final_k_values:
         raise ValueError("No 'rerank_top_k' list found in the strategy config.")
 
+    full_query_results: List[Tuple[QAGroundTruth, List[RetrievedSnippet]]] = []
+    
     corpus_dict = {doc.file_path: doc for doc in corpus}
-    oracle_groups: dict[tuple[str, ...], list[tuple[int, QAGroundTruth]]] = {}
-    for idx, qa_gt in enumerate(qa_gt_list):
-        oracle_paths = tuple(sorted({
-            snippet.file_path for snippet in qa_gt.snippets
-            if snippet.file_path in corpus_dict
-        }))
-        oracle_groups.setdefault(oracle_paths, []).append((idx, qa_gt))
-
-    retrieved_results: list[list[RetrievedSnippet]] = [
-        [] for _ in qa_gt_list
-    ]
+    
     analysis_file_path = os.path.join(results_dir, f"{run_index}_{config_basename}_oracle_analysis.txt")
     
-    print(
-        f"Executing {len(qa_gt_list)} queries across "
-        f"{len(oracle_groups)} unique oracle document sets (Oracle Mode)..."
-    )
+    print(f"Executing {len(qa_gt_list)} queries sequentially (Oracle Mode)...")
     stats_tracker.start_timer('query_processing')
 
-    with tqdm(total=len(qa_gt_list), desc="Running Oracle queries") as progress:
-        for oracle_paths, grouped_queries in oracle_groups.items():
-            if not oracle_paths:
-                for idx, qa_gt in grouped_queries:
-                    print(f"WARNING: No oracle corpus found for query '{qa_gt.query[:50]}...'. Skipping.")
-                    progress.update()
-                continue
-
-            retriever = create_retriever(strat)
-            try:
-                for path in oracle_paths:
-                    await retriever.ingest_document(corpus_dict[path])
-                await retriever.sync_all_documents()
-
-                for idx, qa_gt in grouped_queries:
-                    try:
-                        query_response = await retriever.query(qa_gt.query)
-                        retrieved_results[idx] = query_response.retrieved_snippets
-                    except Exception as e:
-                        print(f"Error executing query '{qa_gt.query[:50]}...': {e}")
-                    progress.update()
-            finally:
-                await retriever.cleanup()
-
-    full_query_results = list(zip(qa_gt_list, retrieved_results))
     with open(analysis_file_path, "w", encoding="utf-8") as analysis_file:
         analysis_file.write(f"Oracle Detailed Analysis for: {config_basename}\n")
         analysis_file.write("="*80 + "\n\n")
 
-        for idx, (qa_gt, snippets) in enumerate(full_query_results):
-            gold_paths = sorted({s.file_path for s in qa_gt.snippets})
+        for idx, qa_gt in enumerate(tqdm(qa_gt_list, desc="Running Oracle queries")):
+            # 1. Oracle Filtering
+            gold_paths = set(s.file_path for s in qa_gt.snippets)
+            oracle_corpus = []
+            for path in gold_paths:
+                if path in corpus_dict:
+                    oracle_corpus.append(corpus_dict[path])
+            
+            if not oracle_corpus:
+                print(f"WARNING: No oracle corpus found for query '{qa_gt.query[:50]}...'. Skipping.")
+                full_query_results.append((qa_gt, []))
+                continue
+                
+            # 2. Instantiate isolated retriever
+            retriever = create_retriever(strat)
+            
+            # 3. Ingest and Sync
+            for document in oracle_corpus:
+                await retriever.ingest_document(document)
+            await retriever.sync_all_documents()
+            
+            # 4. Query
+            try:
+                query_response = await retriever.query(qa_gt.query)
+                snippets = query_response.retrieved_snippets
+            except Exception as e:
+                print(f"Error executing query '{qa_gt.query[:50]}...': {e}")
+                snippets = []
+                
+            full_query_results.append((qa_gt, snippets))
+            
+            # 5. Minute-Detail Logging
             analysis_file.write(f"Query {idx + 1}/{len(qa_gt_list)}\n")
             analysis_file.write(f"Text: {qa_gt.query}\n")
             analysis_file.write(f"Gold Documents: {', '.join(gold_paths)}\n")
@@ -253,7 +247,11 @@ async def run_strategy(
                     for s_idx, s in enumerate(sliced_snippets):
                         clean_text = repr(s.full_chunk_text)[:150] + "..." if len(s.full_chunk_text) > 150 else repr(s.full_chunk_text)
                         analysis_file.write(f"    {s_idx+1}. [Path: {s.file_path}] {clean_text}\n")
+            
             analysis_file.write("-" * 80 + "\n")
+            
+            # 6. Cleanup
+            await retriever.cleanup()
 
     stats_tracker.stop_timer('query_processing')
 

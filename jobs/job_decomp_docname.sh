@@ -1,7 +1,7 @@
 #!/bin/bash
-#SBATCH --job-name=legalbench_crossencoder
-#SBATCH --output=/home/s4587243/Improving-RAG-and-Evaluation-exp/logs/legalbench_decomp_docname_%j.out
-#SBATCH --error=/home/s4587243/Improving-RAG-and-Evaluation-exp/logs/legalbench_decomp_docname_%j.err
+#SBATCH --job-name=legalbench
+#SBATCH --output=/home/s4587243/Improving-RAG-and-Evaluation-exp/logs/legalbench_decomp_docname_hybrid_8_%j.out
+#SBATCH --error=/home/s4587243/Improving-RAG-and-Evaluation-exp/logs/legalbench_decomp_docname_hybrid_8_%j.err
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=32
@@ -50,8 +50,8 @@ EOF
 # ==========================================
 export PYTHONPATH="src"
 
-echo "Running legalbenchrag benchmark SAC with oracle document..."
-python benchmarks/legalbenchrag/run_decomposition_docname.py -rc configs/standard_rag.json --cache-name decomp_docname
+echo "Running legalbenchrag benchmark docname ablation with 0.8 weight..."
+python benchmarks/legalbenchrag/run_decomposition_docname_hybrid.py -rc configs/hybrid_docname.json --cache-name decomp_docname
 
 
 echo "Job finished: $(date)"

@@ -6,9 +6,44 @@ from pydantic import BaseModel
 import logging
 
 from sac_rag.data_models import Document
-from sac_rag.utils.ai import AIModel, generate_document_summary
+from sac_rag.utils.ai import AIModel, generate_document_summary, is_fallback_summary
 
 logger = logging.getLogger(__name__)
+
+_rcts_cache_instance = None
+_rcts_cache_dir_cached = None
+
+
+def _get_rcts_cache():
+    """Return a single shared diskcache.Cache instance for RCTS splits (avoids opening 697 concurrent SQLite connections)."""
+    global _rcts_cache_instance, _rcts_cache_dir_cached
+    import diskcache as dc
+    import os
+    import shutil
+
+    chunking_cache_dir = Path(os.environ.get("SAC_CACHE_DIR", Path.cwd() / "data" / "cache")) / "rcts_splits"
+    if _rcts_cache_instance is not None and _rcts_cache_dir_cached == chunking_cache_dir:
+        return _rcts_cache_instance
+
+    os.makedirs(chunking_cache_dir, exist_ok=True)
+    try:
+        cache_obj = dc.Cache(str(chunking_cache_dir), size_limit=10 * (1024 ** 3), timeout=10)
+        _ = cache_obj.get("test_key")
+        _rcts_cache_instance = cache_obj
+        _rcts_cache_dir_cached = chunking_cache_dir
+        return _rcts_cache_instance
+    except Exception as e:
+        logger.warning(f"Corrupted or locked chunking cache at {chunking_cache_dir} (Error: {e}). Wiping...")
+        try:
+            shutil.rmtree(chunking_cache_dir, ignore_errors=True)
+            os.makedirs(chunking_cache_dir, exist_ok=True)
+            cache_obj = dc.Cache(str(chunking_cache_dir), size_limit=10 * (1024 ** 3), timeout=10)
+            _rcts_cache_instance = cache_obj
+            _rcts_cache_dir_cached = chunking_cache_dir
+            return _rcts_cache_instance
+        except Exception as e2:
+            logger.warning(f"Disabling rcts_splits diskcache due to error: {e2}")
+            return None
 
 
 class ChunkingStrategy(BaseModel):
@@ -99,42 +134,57 @@ async def get_chunks(  # Made async
     if not is_summary_strategy and cast(Optional[AIModel], kwargs.get("summarization_model")):
         logger.warning("Couldn't find 'summary_' in the chunking strategy name, but contains a summarization_model!")
 
-    import diskcache as dc
     import os
-    from pathlib import Path
     import hashlib
-    import json
-    
-    # Initialize a fast cache specifically for RCTS splits
-    chunking_cache_dir = Path(os.environ.get("SAC_CACHE_DIR", Path.cwd() / "data" / "cache")) / "rcts_splits"
-    os.makedirs(chunking_cache_dir, exist_ok=True)
-    
-    try:
-        rcts_cache = dc.Cache(str(chunking_cache_dir), size_limit=10 * (1024 ** 3))
-        _ = rcts_cache.get("test_key")
-    except Exception as e:
-        logger.warning(f"Corrupted chunking cache detected at {chunking_cache_dir} (Error: {e}). Wiping...")
-        import shutil
-        shutil.rmtree(chunking_cache_dir, ignore_errors=True)
-        os.makedirs(chunking_cache_dir, exist_ok=True)
-        rcts_cache = dc.Cache(str(chunking_cache_dir), size_limit=10 * (1024 ** 3))
 
-    # Generate a unique cache key based on the strategy, document content, and summary state
+    rcts_cache = _get_rcts_cache()
+
+    use_cache = cast(bool, kwargs.get("use_cache", True))
+
+    # Generate a unique cache key based on the strategy, document content, and summary config
     cache_key_hasher = hashlib.md5()
     cache_key_hasher.update(strategy_name.encode('utf-8'))
     cache_key_hasher.update(str(chunk_size).encode('utf-8'))
     cache_key_hasher.update(str(kwargs.get("chunk_overlap_ratio", 0.0)).encode('utf-8'))
+    if is_summary_strategy:
+        summ_model = cast(Optional[AIModel], kwargs.get("summarization_model"))
+        if summ_model is not None:
+            cache_key_hasher.update(summ_model.model_dump_json().encode('utf-8'))
+        summ_tmpl = cast(Optional[str], kwargs.get("summary_prompt_template"))
+        if summ_tmpl is not None:
+            cache_key_hasher.update(summ_tmpl.encode('utf-8'))
+        cache_key_hasher.update(str(kwargs.get("prompt_target_char_length", 150)).encode('utf-8'))
+        cache_key_hasher.update(str(kwargs.get("summary_truncation_length", 170)).encode('utf-8'))
     cache_key_hasher.update(document.content.encode('utf-8'))
     cache_key = f"{document.file_path}_{cache_key_hasher.hexdigest()}"
 
     cached_chunks = None
-    try:
-        cached_chunks = rcts_cache.get(cache_key)
-    except Exception as e:
-        logger.warning(f"Failed to read from diskcache: {e}")
-        
+    if use_cache and rcts_cache is not None:
+        try:
+            cached_chunks = rcts_cache.get(cache_key)
+        except Exception as e:
+            logger.warning(f"Failed to read from diskcache: {e}")
+
     if cached_chunks is not None:
-        return [Chunk(**c) for c in cached_chunks]
+        cache_valid = True
+        if is_summary_strategy and cached_chunks:
+            first_content = cached_chunks[0].get("content", "")
+            prefix_marker = "[document summary] "
+            content_marker = "\n[content] "
+            if first_content.startswith(prefix_marker) and content_marker in first_content:
+                cached_summ = first_content[len(prefix_marker):first_content.index(content_marker)]
+                if is_fallback_summary(cached_summ, document.content):
+                    logger.warning(
+                        f"Detected poisoned fallback summary in rcts_splits cache for {document.file_path}. "
+                        f"Evicting and recomputing..."
+                    )
+                    cache_valid = False
+                    try:
+                        rcts_cache.delete(cache_key)
+                    except Exception:
+                        pass
+        if cache_valid:
+            return [Chunk(**c) for c in cached_chunks]
 
     if is_summary_strategy:
         summarization_model = cast(Optional[AIModel], kwargs.get("summarization_model"))
@@ -198,10 +248,14 @@ async def get_chunks(  # Made async
         logger.warning(
             f"No chunks were generated for document {document.file_path} (len: {len(document.content)}) with strategy {strategy_name}, total_chunk_size {chunk_size}, len summary prefix {len_summary_prefix}).")
 
-    # Save to diskcache before returning
-    try:
-        rcts_cache.set(cache_key, [c.model_dump() for c in final_chunks])
-    except Exception as e:
-        logger.warning(f"Failed to write to diskcache: {e}")
+    # Save to diskcache before returning (skip if summary strategy fell back to raw document prefix)
+    should_cache_chunks = not (is_summary_strategy and is_fallback_summary(document_summary, document.content))
+    if should_cache_chunks and rcts_cache is not None:
+        try:
+            rcts_cache.set(cache_key, [c.model_dump() for c in final_chunks])
+        except Exception as e:
+            logger.warning(f"Failed to write to diskcache: {e}")
+    elif not should_cache_chunks:
+        logger.warning(f"Skipping rcts_splits cache write for {document.file_path} because summary is a fallback prefix.")
 
     return final_chunks

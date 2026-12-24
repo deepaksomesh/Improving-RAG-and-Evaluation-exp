@@ -6,7 +6,7 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=40G
-#SBATCH --time=32:00:00
+#SBATCH --time=148:00:00
 #SBATCH --partition=gpu-mig-40g
 #SBATCH --gres=gpu:4g.40gb:1
 

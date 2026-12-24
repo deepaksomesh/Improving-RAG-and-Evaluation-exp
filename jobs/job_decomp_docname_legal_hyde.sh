@@ -6,7 +6,7 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=32
 #SBATCH --mem=40G
-#SBATCH --time=48:00:00
+#SBATCH --time=160:00:00
 #SBATCH --partition=gpu-mig-40g
 #SBATCH --gres=gpu:4g.40gb:1
 
@@ -50,8 +50,8 @@ EOF
 # ==========================================
 export PYTHONPATH="src"
 
-echo "Running legalbenchrag benchmark decomp docname + hyde"
-python benchmarks/legalbenchrag/run_decomposition_docname_legal_hyde.py -rc configs/standard_rag.json --cache-name decomp_docname_pure_hyde
+echo "Running legalbenchrag benchmark decomp docname + hyde setwise"
+python benchmarks/legalbenchrag/run_decomposition_docname_legal_hyde_crux_setwise.py -rc configs/standard_rag.json --cache-name decomp_docname_pure_hyde
 
 
 echo "Job finished: $(date)"

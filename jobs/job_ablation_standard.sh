@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=legalbench_crossencoder
-#SBATCH --output=/home/s4587243/Improving-RAG-and-Evaluation-exp/logs/legalbench_crossencoder_%j.out
-#SBATCH --error=/home/s4587243/Improving-RAG-and-Evaluation-exp/logs/legalbench_crossencoder_%j.err
+#SBATCH --output=/home/s4587243/Improving-RAG-and-Evaluation-exp/logs/legalbench_standard_rag_%j.out
+#SBATCH --error=/home/s4587243/Improving-RAG-and-Evaluation-exp/logs/legalbench_standard_rag_%j.err
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=32
@@ -51,6 +51,6 @@ EOF
 export PYTHONPATH="src"
 
 echo "Running legalbenchrag benchmark ablations with standard RAG..."
-python ablation_experiments/run_standard_ablations.py
+python benchmarks/legalbenchrag/run_benchmark.py -rc configs/standard_rag.json --cache-name decomp_standard
 
 echo "Job finished: $(date)"

@@ -442,7 +442,7 @@ if __name__ == "__main__":
         help="One or more paths to retrieval strategy JSON config files."
     )
     parser.add_argument(
-        "--max-tests-per-benchmark", "-m", type=int, default=,
+        "--max-tests-per-benchmark", "-m", type=int, default=-1,
         help="Maximum number of tests to sample from each sub-benchmark (e.g., cuad, maud). Set a low number for debug."
     )
     parser.add_argument(

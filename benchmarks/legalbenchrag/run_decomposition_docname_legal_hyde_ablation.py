@@ -185,19 +185,43 @@ class QAResult(BaseModel):
 
     @cached_property
     def _relevant_retrieved_length(self) -> int:
-        overlap_len = 0
+        """Calculates the total character overlap after merging retrieved spans."""
+        from sac_rag.data_models import sort_and_merge_spans
+        retrieved_by_file = {}
         for snippet in self.retrieved_snippets:
-            for gt_snippet in self.qa_gt.snippets:
-                if snippet.file_path == gt_snippet.file_path:
-                    overlap_start = max(snippet.span[0], gt_snippet.span[0])
-                    overlap_end = min(snippet.span[1], gt_snippet.span[1])
+            if snippet.file_path not in retrieved_by_file:
+                retrieved_by_file[snippet.file_path] = []
+            retrieved_by_file[snippet.file_path].append(snippet.span)
+            
+        merged_retrieved_by_file = {
+            fp: sort_and_merge_spans(spans) for fp, spans in retrieved_by_file.items()
+        }
+        
+        overlap_len = 0
+        for gt in self.qa_gt.snippets:
+            if gt.file_path in merged_retrieved_by_file:
+                for r_span in merged_retrieved_by_file[gt.file_path]:
+                    overlap_start = max(r_span[0], gt.span[0])
+                    overlap_end = min(r_span[1], gt.span[1])
                     if overlap_end > overlap_start:
                         overlap_len += overlap_end - overlap_start
         return overlap_len
 
     @cached_property
     def _total_retrieved_length(self) -> int:
-        return sum(s.span[1] - s.span[0] for s in self.retrieved_snippets)
+        """Calculates the total length of all retrieved snippets after merging overlapping spans."""
+        from sac_rag.data_models import sort_and_merge_spans
+        retrieved_by_file = {}
+        for snippet in self.retrieved_snippets:
+            if snippet.file_path not in retrieved_by_file:
+                retrieved_by_file[snippet.file_path] = []
+            retrieved_by_file[snippet.file_path].append(snippet.span)
+            
+        merged_retrieved_by_file = {
+            fp: sort_and_merge_spans(spans) for fp, spans in retrieved_by_file.items()
+        }
+        
+        return sum(span[1] - span[0] for spans in merged_retrieved_by_file.values() for span in spans)
 
     @cached_property
     def _total_relevant_length(self) -> int:

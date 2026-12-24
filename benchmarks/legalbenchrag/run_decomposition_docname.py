@@ -14,6 +14,9 @@ from datetime import datetime
 import pathlib
 import sys
 
+# Ensure local src is prioritized over installed package
+sys.path.insert(0, str(pathlib.Path(__file__).parent.parent.parent / "src"))
+
 use_mini = "--use-mini-dataset" in sys.argv
 if use_mini:
     os.environ["SAC_CACHE_DIR"] = str(pathlib.Path.cwd() / "data" / "cache_mini")
@@ -176,19 +179,43 @@ class QAResult(BaseModel):
 
     @cached_property
     def _relevant_retrieved_length(self) -> int:
-        overlap_len = 0
+        """Calculates the total character overlap after merging retrieved spans."""
+        from sac_rag.data_models import sort_and_merge_spans
+        retrieved_by_file = {}
         for snippet in self.retrieved_snippets:
-            for gt_snippet in self.qa_gt.snippets:
-                if snippet.file_path == gt_snippet.file_path:
-                    overlap_start = max(snippet.span[0], gt_snippet.span[0])
-                    overlap_end = min(snippet.span[1], gt_snippet.span[1])
+            if snippet.file_path not in retrieved_by_file:
+                retrieved_by_file[snippet.file_path] = []
+            retrieved_by_file[snippet.file_path].append(snippet.span)
+            
+        merged_retrieved_by_file = {
+            fp: sort_and_merge_spans(spans) for fp, spans in retrieved_by_file.items()
+        }
+        
+        overlap_len = 0
+        for gt in self.qa_gt.snippets:
+            if gt.file_path in merged_retrieved_by_file:
+                for r_span in merged_retrieved_by_file[gt.file_path]:
+                    overlap_start = max(r_span[0], gt.span[0])
+                    overlap_end = min(r_span[1], gt.span[1])
                     if overlap_end > overlap_start:
                         overlap_len += overlap_end - overlap_start
         return overlap_len
 
     @cached_property
     def _total_retrieved_length(self) -> int:
-        return sum(s.span[1] - s.span[0] for s in self.retrieved_snippets)
+        """Calculates the total length of all retrieved snippets after merging overlapping spans."""
+        from sac_rag.data_models import sort_and_merge_spans
+        retrieved_by_file = {}
+        for snippet in self.retrieved_snippets:
+            if snippet.file_path not in retrieved_by_file:
+                retrieved_by_file[snippet.file_path] = []
+            retrieved_by_file[snippet.file_path].append(snippet.span)
+            
+        merged_retrieved_by_file = {
+            fp: sort_and_merge_spans(spans) for fp, spans in retrieved_by_file.items()
+        }
+        
+        return sum(span[1] - span[0] for spans in merged_retrieved_by_file.values() for span in spans)
 
     @cached_property
     def _total_relevant_length(self) -> int:
@@ -282,16 +309,19 @@ class DecompositionResult:
     def __init__(self, dataset_name: str):
         self.dataset_name = dataset_name
         self.total_gold_spans = 0
-        self.gold_in_top_128 = 0
+        self.gold_in_top_256 = 0
         self.gold_absent = 0
-        self.gold_buried_below = {k: 0 for k in [1, 2, 4, 8, 16, 32, 64]}
+        self.gold_buried_below = {k: 0 for k in [1, 2, 4, 8, 16, 32, 64, 128]}
+        self.gold_ranks = []
 
     def add_snippet_result(self, rank: int):
         self.total_gold_spans += 1
         if rank == -1:
             self.gold_absent += 1
+            self.gold_ranks.append(257) # Represent absent as out of bounds for CDF
         else:
-            self.gold_in_top_128 += 1
+            self.gold_in_top_256 += 1
+            self.gold_ranks.append(rank)
             for k in self.gold_buried_below.keys():
                 if rank > k:
                     self.gold_buried_below[k] += 1
@@ -327,7 +357,7 @@ async def run_strategy(qa_gt_list, corpus, retriever, strat, weights=None):
                     break
                     
             try:
-                # 1. RETRIEVE TOP 128 (Using standard query, DocName is injected at index time)
+                # 1. RETRIEVE TOP 256 (Using standard query, DocName is injected at index time)
                 query_response = await retriever.query(qa_gt.query)
                 retrieved_snippets = query_response.retrieved_snippets
             except Exception as e:
@@ -352,15 +382,15 @@ async def run_strategy(qa_gt_list, corpus, retriever, strat, weights=None):
 
     await retriever.cleanup()
 
-    # --- 4. Process Decomposition Results (on full 128) ---
+    # --- 4. Process Decomposition Results (on full 256) ---
     dataset_results = {name: DecompositionResult(name) for name in ["contractnli", "maud", "cuad", "privacy_qa"]}
     overall_result = DecompositionResult("Overall")
     
     for _, qa_gt, dataset_name, retrieved_snippets, _ in full_query_results:
-        top_128 = retrieved_snippets[:128]
+        top_256 = retrieved_snippets[:256]
         for gt in qa_gt.snippets:
             found_rank = -1
-            for rank_idx, chunk in enumerate(top_128):
+            for rank_idx, chunk in enumerate(top_256):
                 if chunk.file_path == gt.file_path:
                     if check_overlap(chunk.span, gt.span):
                         found_rank = rank_idx + 1 # 1-indexed
@@ -521,12 +551,12 @@ async def main(args):
         print("Applying DocName augmentation override...")
         sac_rag.utils.retriever_factory.BaselineRetrievalMethod = DocNameBaselineRetrievalMethod
         
-        # FORCE RETRIEVAL TO 128
-        print("Forcing retrieval to fetch K=128 candidates...")
-        if hasattr(strategy, 'embedding_top_k'): strategy.embedding_top_k = 128
+        # FORCE RETRIEVAL TO 256
+        print("Forcing retrieval to fetch K=256 candidates...")
+        if hasattr(strategy, 'embedding_top_k'): strategy.embedding_top_k = 256
         if isinstance(strategy, HybridStrategy):
-            strategy.fusion_top_k = 128
-            strategy.bm25_top_k = 128
+            strategy.fusion_top_k = 256
+            strategy.bm25_top_k = 256
             
         retriever = create_retriever(strategy, db_name=getattr(args, 'cache_name', None))
 
@@ -534,24 +564,36 @@ async def main(args):
         
         # 1. Summarize Decomposition
         print(f"\n--- Candidate Generation vs Ranking Decomposition for {os.path.basename(config_path)} ---")
-        print(f"{'Dataset':<15} | {'Gold spans':<10} | {'Gold in top-128':<15} | {'Gold absent':<12} | {'Below top-4':<12} | {'Below top-16':<12}")
+        print(f"{'Dataset':<15} | {'Gold spans':<10} | {'Gold in top-256':<15} | {'Gold absent':<12} | {'Below top-4':<12} | {'Below top-16':<12}")
         print("-" * 85)
         
         for name in ["contractnli", "maud", "cuad", "privacy_qa", "Overall"]:
             r = overall_result if name == "Overall" else dataset_results.get(name)
             if not r or r.total_gold_spans == 0: continue
             
-            print(f"{name:<15} | {r.total_gold_spans:<10} | {r.gold_in_top_128:<15} | {r.gold_absent:<12} | {r.gold_buried_below[4]:<12} | {r.gold_buried_below[16]:<12}")
+            print(f"{name:<15} | {r.total_gold_spans:<10} | {r.gold_in_top_256:<15} | {r.gold_absent:<12} | {r.gold_buried_below[4]:<12} | {r.gold_buried_below[16]:<12}")
             
             row = {
                 "config": os.path.basename(config_path),
                 "dataset": name, "total_gold_spans": r.total_gold_spans,
-                "gold_in_top_128": r.gold_in_top_128,
-                "candidate_recall_128": round(r.gold_in_top_128 / r.total_gold_spans, 4) if r.total_gold_spans > 0 else 0,
+                "gold_in_top_256": r.gold_in_top_256,
+                "candidate_recall_256": round(r.gold_in_top_256 / r.total_gold_spans, 4) if r.total_gold_spans > 0 else 0,
                 "gold_absent (Generation Failure)": r.gold_absent,
             }
-            for k in [1, 2, 4, 8, 16, 32, 64]: row[f"gold_buried_below_{k}"] = r.gold_buried_below[k]
+            for k in [1, 2, 4, 8, 16, 32, 64, 128]: row[f"gold_buried_below_{k}"] = r.gold_buried_below[k]
             all_csv_rows.append(row)
+
+        # Save gold ranks for CDF
+        config_basename = os.path.basename(config_path)
+        ranks_file = os.path.join(results_dir, f"gold_ranks_{config_basename}.json")
+        all_ranks = {}
+        for ds_name in ["contractnli", "maud", "cuad", "privacy_qa", "Overall"]:
+            r_ranks = overall_result if ds_name == "Overall" else dataset_results.get(ds_name)
+            if r_ranks:
+                all_ranks[ds_name] = r_ranks.gold_ranks
+        import json
+        with open(ranks_file, "w") as f:
+            json.dump(all_ranks, f)
 
         # 2. Summarize Standard Results
         for k, result in results_by_k.items():

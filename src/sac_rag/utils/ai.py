@@ -23,7 +23,11 @@ from anthropic.types import MessageParam
 from openai import AsyncOpenAI, RateLimitError
 from openai.types.chat import ChatCompletionMessageParam
 from pydantic import BaseModel, computed_field
-from sentence_transformers import SentenceTransformer, CrossEncoder
+try:
+    from sentence_transformers import SentenceTransformer, CrossEncoder
+except Exception:
+    SentenceTransformer = None
+    CrossEncoder = None
 
 from sac_rag.utils.credentials import credentials
 from sac_rag.utils.utils import sanitize_filename
@@ -190,10 +194,36 @@ def get_cache() -> dc.Cache:
 
 # For backwards compatibility where `ai.cache.get()` is used directly
 class _CacheProxy:
-    def get(self, *args, **kwargs): return get_cache().get(*args, **kwargs)
-    def set(self, *args, **kwargs): return get_cache().set(*args, **kwargs)
-    def delete(self, *args, **kwargs): return get_cache().delete(*args, **kwargs)
-    def __contains__(self, key): return key in get_cache()
+    _mem_cache = {}
+    def get(self, key, default=None, *args, **kwargs):
+        if key in self._mem_cache:
+            return self._mem_cache[key]
+        try:
+            val = get_cache().get(key, default=default, *args, **kwargs)
+            if val is not None and val != default:
+                self._mem_cache[key] = val
+            return val
+        except Exception:
+            return self._mem_cache.get(key, default)
+    def set(self, key, value, *args, **kwargs):
+        self._mem_cache[key] = value
+        try:
+            return get_cache().set(key, value, *args, **kwargs)
+        except Exception:
+            return True
+    def delete(self, key, *args, **kwargs):
+        self._mem_cache.pop(key, None)
+        try:
+            return get_cache().delete(key, *args, **kwargs)
+        except Exception:
+            return False
+    def __contains__(self, key):
+        if key in self._mem_cache:
+            return True
+        try:
+            return key in get_cache()
+        except Exception:
+            return False
     def close(self): 
         if _cache_instance: _cache_instance.close()
 
@@ -952,6 +982,17 @@ async def ai_rerank(
 
 
 # --- New Summarization Functions ---
+def is_fallback_summary(summary: str, document_content: str) -> bool:
+    """Returns True if `summary` is empty or is just a raw prefix of `document_content`
+    (the fallback behavior when LLM summarization fails)."""
+    s = summary.strip() if summary else ""
+    if not s:
+        return True
+    if len(s) >= 20 and (document_content.startswith(s) or document_content.strip().startswith(s)):
+        return True
+    return False
+
+
 def get_document_summary_cache_key(
         document_file_path: str,
         document_content_hash: str,
@@ -997,9 +1038,17 @@ async def generate_document_summary(
 
     cached_summary = cache.get(cache_key)
     if use_cache and cached_summary is not None:
-        logger.info(f"Cache hit for summary from diskcache: {document_file_path}")
-        stats_tracker.increment('summaries_from_cache')
-        return cast(str, cached_summary)
+        if not is_fallback_summary(cast(str, cached_summary), document_content):
+            logger.info(f"Cache hit for summary from diskcache: {document_file_path}")
+            stats_tracker.increment('summaries_from_cache')
+            return cast(str, cached_summary)
+        else:
+            logger.warning(
+                f"Detected poisoned fallback summary in diskcache for {document_file_path}. "
+                f"Evicting and regenerating..."
+            )
+            cache.delete(cache_key)
+            cached_summary = None
         
     # Attempt to load from file-based cache as a fallback if not in diskcache
     try:
@@ -1013,11 +1062,16 @@ async def generate_document_summary(
         if use_cache and os.path.exists(summary_filename_txt):
             with open(summary_filename_txt, 'r', encoding='utf-8') as f:
                 file_summary = f.read().strip()
-                if file_summary:
+                if file_summary and not is_fallback_summary(file_summary, document_content):
                     logger.info(f"Loaded summary from txt file cache: {summary_filename_txt}")
                     cache.set(cache_key, file_summary)
                     stats_tracker.increment('summaries_from_cache')
                     return file_summary
+                elif file_summary:
+                    logger.warning(
+                        f"Ignoring poisoned fallback summary in txt file cache: {summary_filename_txt}. "
+                        f"Will regenerate via LLM."
+                    )
     except Exception as e:
         logger.warning(f"Failed to load summary from txt file cache: {e}")
 
@@ -1139,30 +1193,28 @@ async def generate_document_summary(
         cache_summary = False  # Don't cache if summary is empty
         stats_tracker.increment('summaries_incorrect_fallback')
 
-    # If no proper summary was extracted, done write the corrupted summary to cache!
+    # If no proper summary was extracted, do NOT write the fallback summary to diskcache OR txt file cache!
     if cache_summary:
         cache.set(cache_key, summary_text)
         logger.info(f"Generated AND cached summary for: {document_file_path} (len: {len(summary_text)}) with cache key: {cache_key}.")
+        try:
+            path_parts = os.path.normpath(document_file_path).split(os.sep)
+            dataset_name = path_parts[0] if len(path_parts) > 0 else "unknown_dataset"
+            summary_file_dir = os.path.join(summaries_output_dir_base, dataset_name)
+            os.makedirs(summary_file_dir, exist_ok=True)
+            original_filename_base = os.path.relpath(document_file_path, dataset_name)
+            doc_file_name = os.path.splitext(original_filename_base)[0]
+            sanitized_file_name = sanitize_filename(doc_file_name)
+            summary_filename_txt = os.path.join(summary_file_dir,
+                                                f"{sanitized_file_name}_summary.txt")
+            with open(summary_filename_txt, 'w', encoding='utf-8') as f:
+                f.write(summary_text)
+            logger.debug(f"Summary for {document_file_path} saved to {summary_filename_txt}")
+        except Exception as e:
+            logger.error(f"Failed to save summary file for {document_file_path}: {e}")
     else:
-        logger.info(f"Generated BUT NOT CACHED summary for: {document_file_path} (len: {len(summary_text)})")
+        logger.warning(f"Generated fallback summary (NOT CACHED to diskcache or txt) for: {document_file_path} (len: {len(summary_text)})")
 
     logger.debug(f"1. Summary:\n{summary_text}\n\n2. Prompt:\n{final_prompt_content[:3000]}")
-
-    try:
-        path_parts = os.path.normpath(document_file_path).split(os.sep)
-        dataset_name = path_parts[0] if len(path_parts) > 0 else "unknown_dataset"
-        summary_file_dir = os.path.join(summaries_output_dir_base, dataset_name)
-        os.makedirs(summary_file_dir, exist_ok=True)
-        original_filename_base = os.path.relpath(document_file_path, dataset_name)
-        doc_file_name = os.path.splitext(original_filename_base)[0]
-        sanitized_file_name = sanitize_filename(doc_file_name)
-        summary_filename_txt = os.path.join(summary_file_dir,
-                                            f"{sanitized_file_name}_summary.txt")
-        # TODO: Disable summary saving since not necessary. All summaries are in .json result files
-        with open(summary_filename_txt, 'w', encoding='utf-8') as f:
-            f.write(summary_text)
-        logger.debug(f"Summary for {document_file_path} saved to {summary_filename_txt}")
-    except Exception as e:
-        logger.error(f"Failed to save summary file for {document_file_path}: {e}")
 
     return summary_text

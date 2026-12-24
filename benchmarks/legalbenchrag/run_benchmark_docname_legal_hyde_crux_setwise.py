@@ -15,7 +15,7 @@ import re
 
 from sac_rag.data_models import Benchmark, Document, QAGroundTruth, RetrievalMethod, RetrievedSnippet
 from sac_rag.utils.credentials import credentials
-from sac_rag.utils.hyde import generate_legal_hypothesis
+from sac_rag.utils.hyde import generate_legal_context_hypothesis
 from sac_rag.utils.config_loader import load_strategy_from_file
 from sac_rag.utils.retriever_factory import create_retriever
 from sac_rag.methods.baseline import BaselineRetrievalStrategy, BaselineRetrievalMethod, serialize_f32, EmbeddingInfo
@@ -494,7 +494,7 @@ async def run_strategy(
             
             try:
                 # First Stage: DocName + Legal-HyDE
-                hypothesis = await generate_legal_hypothesis(qa_gt.query, dataset_name)
+                hypothesis = await generate_legal_context_hypothesis(qa_gt.query)
                 combined_query = f"{qa_gt.query}\n\n{hypothesis}"
                 query_response = await retriever.query(combined_query)
                 first_stage_snippets = query_response.retrieved_snippets
@@ -503,7 +503,7 @@ async def run_strategy(
                 # OPTIMIZATION: We build the heap from the Top 64 chunks so the LLM can rescue any
                 # buried chunks, but we only extract the Top 16 perfectly to save massive compute.
                 # The remaining chunks are returned in partial heap-order or appended at the bottom.
-                top_64_reranked = await setwise_heapsort(qa_gt.query, first_stage_snippets[:64], 16, c=8)
+                top_64_reranked = await setwise_heapsort(qa_gt.query, first_stage_snippets[:64], 8, c=8)
                 
                 # Reattach the rest of the un-reranked chunks (ranks 65-128+) to the bottom
                 retrieved_snippets = top_64_reranked + first_stage_snippets[64:]

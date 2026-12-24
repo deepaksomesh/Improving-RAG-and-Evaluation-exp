@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=legalbench_crossencoder
-#SBATCH --output=/home/s4587243/Improving-RAG-and-Evaluation-exp/logs/legalbench_sac_oracle_hybrid_%j.out
-#SBATCH --error=/home/s4587243/Improving-RAG-and-Evaluation-exp/logs/legalbench_sac_oracle_hybrid_%j.err
+#SBATCH --output=/home/s4587243/Improving-RAG-and-Evaluation-exp/logs/legalbench_sac_oracle_%j.out
+#SBATCH --error=/home/s4587243/Improving-RAG-and-Evaluation-exp/logs/legalbench_sac_oracle_%j.err
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=32
@@ -50,8 +50,8 @@ EOF
 # ==========================================
 export PYTHONPATH="src"
 
-echo "Running legalbenchrag benchmark SAC with oracle document hybrid..."
-python benchmarks/legalbenchrag/run_benchmark_oracle.py -rc configs/hybrid_s-rcts.json --cache-name cache_oracle_doc_sac_hybrid
+echo "Running legalbenchrag benchmark SAC with oracle document..."
+python benchmarks/legalbenchrag/run_benchmark_oracle_v2.py -rc configs/default.json --cache-name cache_oracle_doc_sac
 
 
 echo "Job finished: $(date)"

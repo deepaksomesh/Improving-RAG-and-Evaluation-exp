@@ -34,6 +34,200 @@ import sqlite3
 import sqlite_vec
 import sac_rag.utils.retriever_factory
 from sac_rag.methods.baseline import BaselineRetrievalMethod, serialize_f32, EmbeddingInfo
+from functools import cached_property
+from pydantic import computed_field, model_validator
+from typing_extensions import Self
+
+# --- CRUX Evaluation Logic ---
+def evaluate_crux_deterministic(qa_gt, retrieved_snippets, k_values):
+    crux_metrics_by_k = {}
+    alpha = 0.5
+    gt_snippets = qa_gt.snippets
+    if not gt_snippets: return {k: {"coverage": 0.0, "alpha_ndcg": 0.0, "density": 0.0} for k in k_values}
+        
+    for k in k_values:
+        if k == 0:
+            crux_metrics_by_k[k] = {"coverage": 0.0, "alpha_ndcg": 0.0, "density": 0.0}
+            continue
+            
+        top_retrieved = retrieved_snippets[:k]
+        covered_gt_indices = set()
+        useful_chunk_count = 0
+        
+        for chunk in top_retrieved:
+            chunk_is_useful = False
+            for gt_idx, gt in enumerate(gt_snippets):
+                if chunk.file_path == gt.file_path:
+                    overlap_start = max(chunk.span[0], gt.span[0])
+                    overlap_end = min(chunk.span[1], gt.span[1])
+                    if overlap_end > overlap_start:
+                        covered_gt_indices.add(gt_idx)
+                        chunk_is_useful = True
+            if chunk_is_useful: useful_chunk_count += 1
+                
+        coverage = len(covered_gt_indices) / len(gt_snippets)
+        density = useful_chunk_count / k if k > 0 else 0.0
+        
+        idcg = sum(1.0 / math.log2(r + 2) for r in range(min(k, len(gt_snippets))))
+        dcg = 0.0
+        c_i = [0] * len(gt_snippets)
+        for r_idx, chunk in enumerate(top_retrieved):
+            ng = 0.0
+            for gt_idx, gt in enumerate(gt_snippets):
+                I = 0
+                if chunk.file_path == gt.file_path:
+                    overlap_start = max(chunk.span[0], gt.span[0])
+                    overlap_end = min(chunk.span[1], gt.span[1])
+                    if overlap_end > overlap_start: I = 1
+                ng += I * ((1 - alpha) ** c_i[gt_idx])
+                c_i[gt_idx] += I
+            dcg += ng / math.log2(r_idx + 2)
+            
+        alpha_ndcg = dcg / idcg if idcg > 0 else 0.0
+        crux_metrics_by_k[k] = {"coverage": coverage, "alpha_ndcg": alpha_ndcg, "density": density}
+    return crux_metrics_by_k
+
+class QAResult(BaseModel):
+    qa_gt: QAGroundTruth
+    retrieved_snippets: list[RetrievedSnippet]
+    crux_coverage: float = 0.0
+    crux_alpha_ndcg: float = 0.0
+    crux_density: float = 0.0
+
+    @cached_property
+    def _relevant_retrieved_length(self) -> int:
+        from sac_rag.data_models import sort_and_merge_spans
+        retrieved_by_file = {}
+        for snippet in self.retrieved_snippets:
+            if snippet.file_path not in retrieved_by_file:
+                retrieved_by_file[snippet.file_path] = []
+            retrieved_by_file[snippet.file_path].append(snippet.span)
+            
+        merged_retrieved_by_file = {
+            fp: sort_and_merge_spans(spans) for fp, spans in retrieved_by_file.items()
+        }
+        
+        overlap_len = 0
+        for gt in self.qa_gt.snippets:
+            if gt.file_path in merged_retrieved_by_file:
+                for r_span in merged_retrieved_by_file[gt.file_path]:
+                    overlap_start = max(r_span[0], gt.span[0])
+                    overlap_end = min(r_span[1], gt.span[1])
+                    if overlap_end > overlap_start:
+                        overlap_len += overlap_end - overlap_start
+        return overlap_len
+
+    @cached_property
+    def _total_retrieved_length(self) -> int:
+        from sac_rag.data_models import sort_and_merge_spans
+        retrieved_by_file = {}
+        for snippet in self.retrieved_snippets:
+            if snippet.file_path not in retrieved_by_file:
+                retrieved_by_file[snippet.file_path] = []
+            retrieved_by_file[snippet.file_path].append(snippet.span)
+            
+        merged_retrieved_by_file = {
+            fp: sort_and_merge_spans(spans) for fp, spans in retrieved_by_file.items()
+        }
+        return sum(span[1] - span[0] for spans in merged_retrieved_by_file.values() for span in spans)
+
+    @cached_property
+    def _total_relevant_length(self) -> int:
+        return sum(gt.span[1] - gt.span[0] for gt in self.qa_gt.snippets)
+
+    @computed_field
+    @property
+    def precision(self) -> float:
+        if self._total_retrieved_length == 0: return 0.0
+        return self._relevant_retrieved_length / self._total_retrieved_length
+
+    @computed_field
+    @property
+    def recall(self) -> float:
+        if self._total_relevant_length == 0: return 0.0
+        return self._relevant_retrieved_length / self._total_relevant_length
+
+def avg(arr: list[float]) -> float: return sum(arr) / len(arr) if arr else float("nan")
+
+class BenchmarkResult(BaseModel):
+    qa_result_list: list[QAResult]
+    weights: list[float]
+
+    def get_avg_recall_and_precision(self, tag_filter: str | None = None) -> tuple[float, float]:
+        indices = [i for i, qa_result in enumerate(self.qa_result_list) if tag_filter is None or tag_filter in qa_result.qa_gt.tags]
+        if not indices: return float("nan"), float("nan")
+        filtered_results = [self.qa_result_list[i] for i in indices]
+        filtered_weights = [self.weights[i] for i in indices]
+        total_weight = sum(filtered_weights)
+        if total_weight == 0: return avg([r.recall for r in filtered_results]), avg([r.precision for r in filtered_results])
+        recall_weighted_avg = sum(r.recall * w for r, w in zip(filtered_results, filtered_weights)) / total_weight
+        precision_weighted_avg = sum(r.precision * w for r, w in zip(filtered_results, filtered_weights)) / total_weight
+        return recall_weighted_avg, precision_weighted_avg
+
+    def get_avg_crux_metrics(self, tag_filter: str | None = None) -> tuple[float, float, float]:
+        indices = [i for i, qa_result in enumerate(self.qa_result_list) if tag_filter is None or tag_filter in qa_result.qa_gt.tags]
+        if not indices: return float("nan"), float("nan"), float("nan")
+        filtered_results = [self.qa_result_list[i] for i in indices]
+        filtered_weights = [self.weights[i] for i in indices]
+        total_weight = sum(filtered_weights)
+        if total_weight == 0: return avg([r.crux_coverage for r in filtered_results]), avg([r.crux_alpha_ndcg for r in filtered_results]), avg([r.crux_density for r in filtered_results])
+        cov_w = sum(r.crux_coverage * w for r, w in zip(filtered_results, filtered_weights)) / total_weight
+        ndcg_w = sum(r.crux_alpha_ndcg * w for r, w in zip(filtered_results, filtered_weights)) / total_weight
+        den_w = sum(r.crux_density * w for r, w in zip(filtered_results, filtered_weights)) / total_weight
+        return cov_w, ndcg_w, den_w
+
+    @computed_field
+    @property
+    def avg_precision(self) -> float: return self.get_avg_recall_and_precision()[1]
+    @computed_field
+    @property
+    def avg_recall(self) -> float: return self.get_avg_recall_and_precision()[0]
+    @computed_field
+    @property
+    def avg_f1_score(self) -> float:
+        precision, recall = self.avg_precision, self.avg_recall
+        if not (math.isnan(precision) or math.isnan(recall)) and (precision + recall > 0): return 2 * (precision * recall) / (precision + recall)
+        return float('nan')
+    @computed_field
+    @property
+    def avg_crux_coverage(self) -> float: return self.get_avg_crux_metrics()[0]
+    @computed_field
+    @property
+    def avg_crux_alpha_ndcg(self) -> float: return self.get_avg_crux_metrics()[1]
+    @computed_field
+    @property
+    def avg_crux_density(self) -> float: return self.get_avg_crux_metrics()[2]
+    @model_validator(mode="after")
+    def validate_lengths(self) -> Self:
+        if len(self.qa_result_list) != len(self.weights): raise ValueError("Length mismatch")
+        return self
+
+def create_summary_row(idx: int, config_path: str, strategy: Any, result: BenchmarkResult, top_k: int) -> Dict[str, Any]:
+    row = {
+        "i": idx, "config_file": config_path,
+        "recall": result.avg_recall, "precision": result.avg_precision, "f1_score": result.avg_f1_score,
+        "crux_coverage": result.avg_crux_coverage, "crux_alpha_ndcg": result.avg_crux_alpha_ndcg, "crux_density": result.avg_crux_density,
+        "chunk_strategy_name": strategy.chunking_strategy.strategy_name, "chunk_size": strategy.chunking_strategy.chunk_size,
+        "embedding_model_name": strategy.embedding_model.model, "embedding_top_k": strategy.embedding_top_k,
+        "rerank_top_k": top_k,
+    }
+    if isinstance(strategy, BaselineRetrievalStrategy): row.update({"method": "baseline"})
+    elif isinstance(strategy, HybridStrategy): row.update({"method": "hybrid", "bm25_top_k": strategy.bm25_top_k, "fusion_top_k": strategy.fusion_top_k})
+
+    for benchmark_name in ["privacy_qa", "contractnli", "maud", "cuad"]:
+        avg_recall, avg_precision = result.get_avg_recall_and_precision(benchmark_name)
+        avg_cov, avg_ndcg, avg_den = result.get_avg_crux_metrics(benchmark_name)
+        row[f"{benchmark_name}|recall"] = avg_recall
+        row[f"{benchmark_name}|precision"] = avg_precision
+        row[f"{benchmark_name}|crux_coverage"] = avg_cov
+        row[f"{benchmark_name}|crux_alpha_ndcg"] = avg_ndcg
+        row[f"{benchmark_name}|crux_density"] = avg_den
+        f1 = float('nan')
+        if not (math.isnan(avg_precision) or math.isnan(avg_recall)) and (avg_precision + avg_recall > 0):
+            f1 = 2 * (avg_precision * avg_recall) / (avg_precision + avg_recall)
+        row[f"{benchmark_name}|f1_score"] = f1
+    return row
+
 
 class DocNameBaselineRetrievalMethod(BaselineRetrievalMethod):
     async def sync_all_documents(self) -> None:
@@ -115,16 +309,19 @@ class DecompositionResult:
     def __init__(self, dataset_name: str):
         self.dataset_name = dataset_name
         self.total_gold_spans = 0
-        self.gold_in_top_128 = 0
+        self.gold_in_top_256 = 0
         self.gold_absent = 0
-        self.gold_buried_below = {k: 0 for k in [1, 2, 4, 8, 16, 32, 64]}
+        self.gold_buried_below = {k: 0 for k in [1, 2, 4, 8, 16, 32, 64, 128]}
+        self.gold_ranks = []
 
     def add_snippet_result(self, rank: int):
         self.total_gold_spans += 1
         if rank == -1:
             self.gold_absent += 1
+            self.gold_ranks.append(257)
         else:
-            self.gold_in_top_128 += 1
+            self.gold_in_top_256 += 1
+            self.gold_ranks.append(rank)
             for k in self.gold_buried_below.keys():
                 if rank > k:
                     self.gold_buried_below[k] += 1
@@ -135,10 +332,14 @@ def check_overlap(chunk_span, gt_span):
     return overlap_end > overlap_start
 
 
-async def run_strategy(qa_gt_list, corpus, retriever, strat, use_docname_hyde=False):
+async def run_strategy(qa_gt_list, corpus, retriever, strat, use_docname_hyde=False, weights=None):
     for document in tqdm(corpus, desc="Ingesting documents"):
         await retriever.ingest_document(document)
     await retriever.sync_all_documents()
+
+    final_k_values = strat.rerank_top_k
+    if not final_k_values:
+        raise ValueError("No 'rerank_top_k' list found in the strategy config.")
 
     print(f"Executing {len(qa_gt_list)} queries for decomposition...")
     query_semaphore = asyncio.Semaphore(70)
@@ -159,15 +360,27 @@ async def run_strategy(qa_gt_list, corpus, retriever, strat, use_docname_hyde=Fa
                     query_response = await retriever.query(combined_query)
                 else:
                     query_response = await retriever.query(qa_gt.query)
-                return qa_gt, dataset_name, query_response.retrieved_snippets
+                retrieved_snippets = query_response.retrieved_snippets
             except Exception as e:
                 print(f"Error executing query '{qa_gt.query[:50]}...': {e}")
-                return qa_gt, dataset_name, []
+                retrieved_snippets = []
 
-    tasks = [run_query(qa_gt) for qa_gt in qa_gt_list]
-    results = []
-    for future in tqdm(asyncio.as_completed(tasks), total=len(tasks), desc="Running queries"):
-        results.append(await future)
+            try:
+                crux_metrics = evaluate_crux_deterministic(qa_gt, retrieved_snippets, final_k_values)
+            except Exception as e:
+                crux_metrics = {k: {"coverage": 0.0, "alpha_ndcg": 0.0, "density": 0.0} for k in final_k_values}
+                
+            return qa_gt, dataset_name, retrieved_snippets, crux_metrics
+
+    results = [None] * len(qa_gt_list)
+
+    async def _wrap_run_query(idx, qa_gt):
+        results[idx] = await run_query(qa_gt)
+
+    wrapped_tasks = [_wrap_run_query(i, qa_gt) for i, qa_gt in enumerate(qa_gt_list)]
+
+    for future in tqdm(asyncio.as_completed(wrapped_tasks), total=len(wrapped_tasks), desc="Running queries"):
+        await future
 
     await retriever.cleanup()
 
@@ -175,13 +388,13 @@ async def run_strategy(qa_gt_list, corpus, retriever, strat, use_docname_hyde=Fa
     dataset_results = {name: DecompositionResult(name) for name in ["contractnli", "maud", "cuad", "privacy_qa"]}
     overall_result = DecompositionResult("Overall")
     
-    for qa_gt, dataset_name, retrieved_snippets in results:
-        # We need top 128
-        top_128 = retrieved_snippets[:128]
+    for qa_gt, dataset_name, retrieved_snippets, _ in results:
+        # We need top 256
+        top_256 = retrieved_snippets[:256]
         
         for gt in qa_gt.snippets:
             found_rank = -1
-            for rank_idx, chunk in enumerate(top_128):
+            for rank_idx, chunk in enumerate(top_256):
                 if chunk.file_path == gt.file_path:
                     if check_overlap(chunk.span, gt.span):
                         found_rank = rank_idx + 1 # 1-indexed rank
@@ -191,7 +404,24 @@ async def run_strategy(qa_gt_list, corpus, retriever, strat, use_docname_hyde=Fa
                 dataset_results[dataset_name].add_snippet_result(found_rank)
             overall_result.add_snippet_result(found_rank)
 
-    return dataset_results, overall_result
+    # Process Standard Benchmark Results
+    results_by_k = {}
+    for k in final_k_values:
+        qa_results_for_k = []
+        for qa_gt, _, full_retrieved_snippets, crux_metrics in results:
+            sliced_snippets = full_retrieved_snippets[:k]
+            metrics_for_k = crux_metrics.get(k, {"coverage": 0.0, "alpha_ndcg": 0.0, "density": 0.0})
+            qa_results_for_k.append(QAResult(
+                qa_gt=qa_gt, retrieved_snippets=sliced_snippets,
+                crux_coverage=metrics_for_k["coverage"],
+                crux_alpha_ndcg=metrics_for_k["alpha_ndcg"], crux_density=metrics_for_k["density"]
+            ))
+        results_by_k[k] = BenchmarkResult(
+            qa_result_list=qa_results_for_k,
+            weights=weights if weights is not None else [1.0] * len(qa_results_for_k)
+        )
+
+    return dataset_results, overall_result, results_by_k
 
 
 benchmark_name_to_weight = {
@@ -287,6 +517,7 @@ async def main(args):
     sys.stdout = OutputLogger(os.path.join(results_dir, "decomposition_report.txt"))
 
     all_csv_rows = []
+    summary_rows = []
 
     for i, config_path in enumerate(args.retrieval_configs):
         print(f"\n==============================================")
@@ -304,48 +535,84 @@ async def main(args):
             
         strategy = load_strategy_from_file(config_path)
         
-        # FORCE RETRIEVAL TO 128
-        print("Forcing retrieval to fetch K=128 candidates...")
+        # FORCE RETRIEVAL TO 256
+        print("Forcing retrieval to fetch K=256 candidates...")
         if hasattr(strategy, 'embedding_top_k'):
-            strategy.embedding_top_k = 128
+            strategy.embedding_top_k = 256
         if isinstance(strategy, HybridStrategy):
-            strategy.fusion_top_k = 128
-            strategy.bm25_top_k = 128
+            strategy.fusion_top_k = 256
+            strategy.bm25_top_k = 256
             
         retriever = create_retriever(strategy, db_name=getattr(args, 'cache_name', None))
 
-        dataset_results, overall_result = await run_strategy(tests, corpus, retriever, strat=strategy, use_docname_hyde=use_docname_hyde)
+        dataset_results, overall_result, results_by_k = await run_strategy(tests, corpus, retriever, strat=strategy, use_docname_hyde=use_docname_hyde, weights=weights)
         
         # Print Table
         print(f"\n--- Candidate Generation vs Ranking Decomposition for {os.path.basename(config_path)} ---")
-        print(f"{'Dataset':<15} | {'Gold spans':<10} | {'Gold in top-128':<15} | {'Gold absent':<12} | {'Below top-4':<12} | {'Below top-16':<12}")
+        print(f"{'Dataset':<15} | {'Gold spans':<10} | {'Gold in top-256':<15} | {'Gold absent':<12} | {'Below top-4':<12} | {'Below top-16':<12}")
         print("-" * 85)
         
         for name in ["contractnli", "maud", "cuad", "privacy_qa", "Overall"]:
             r = overall_result if name == "Overall" else dataset_results.get(name)
             if not r or r.total_gold_spans == 0: continue
             
-            print(f"{name:<15} | {r.total_gold_spans:<10} | {r.gold_in_top_128:<15} | {r.gold_absent:<12} | {r.gold_buried_below[4]:<12} | {r.gold_buried_below[16]:<12}")
+            print(f"{name:<15} | {r.total_gold_spans:<10} | {r.gold_in_top_256:<15} | {r.gold_absent:<12} | {r.gold_buried_below[4]:<12} | {r.gold_buried_below[16]:<12}")
             
             # Save to CSV
             row = {
                 "config": os.path.basename(config_path),
                 "dataset": name,
                 "total_gold_spans": r.total_gold_spans,
-                "gold_in_top_128": r.gold_in_top_128,
-                "candidate_recall_128": round(r.gold_in_top_128 / r.total_gold_spans, 4) if r.total_gold_spans > 0 else 0,
+                "gold_in_top_256": r.gold_in_top_256,
+                "candidate_recall_256": round(r.gold_in_top_256 / r.total_gold_spans, 4) if r.total_gold_spans > 0 else 0,
                 "gold_absent (Generation Failure)": r.gold_absent,
             }
-            for k in [1, 2, 4, 8, 16, 32, 64]:
-                row[f"gold_buried_below_{k}"] = r.gold_buried_below[k]
+            for k in [1, 2, 4, 8, 16, 32, 64, 128]:
+                row[f"gold_buried_below_{k}"] = r.gold_buried_below.get(k, 0)
                 
             all_csv_rows.append(row)
+
+        # Save gold ranks for CDF/DRM analysis
+        config_basename = os.path.basename(config_path)
+        ranks_file = os.path.join(results_dir, f"gold_ranks_{config_basename}.json")
+        all_ranks = {}
+        for ds_name in ["contractnli", "maud", "cuad", "privacy_qa", "Overall"]:
+            r_ranks = overall_result if ds_name == "Overall" else dataset_results.get(ds_name)
+            if r_ranks:
+                all_ranks[ds_name] = r_ranks.gold_ranks
+        import json
+        with open(ranks_file, "w", encoding="utf-8") as f:
+            json.dump(all_ranks, f)
+
+        for k, result in results_by_k.items():
+            print(f"--- Post-Processing results for k={k} ---")
+            print(f"  Overall Avg Recall:     {100 * result.avg_recall:.2f}%")
+            print(f"  Overall Avg Precision:  {100 * result.avg_precision:.2f}%")
+            print(f"  Overall Avg F1-Score:   {100 * result.avg_f1_score:.2f}%")
+            print(f"  Overall CRUX Coverage:  {result.avg_crux_coverage:.4f}")
+            print(f"  Overall CRUX a-nDCG:    {result.avg_crux_alpha_ndcg:.4f}")
+            print(f"  Overall CRUX Density:   {result.avg_crux_density:.4f}")
+
+            # Save detailed per-query JSON result for this run and top-k (needed for DRM analysis)
+            config_basename_no_ext, _ = os.path.splitext(os.path.basename(config_path))
+            result_filename = os.path.join(results_dir, f"{i}_{config_basename_no_ext}_k{k}.json")
+            with open(result_filename, "w", encoding='utf-8') as f:
+                f.write(result.model_dump_json(indent=2))
+
+            summary_row = create_summary_row(i, config_path, strategy, result, k)
+            summary_rows.append(summary_row)
 
     if all_csv_rows:
         df = pd.DataFrame(all_csv_rows)
         csv_path = os.path.join(results_dir, "decomposition_summary.csv")
         df.to_csv(csv_path, index=False)
         print(f"\nDecomposition summary saved to: {csv_path}")
+
+    if summary_rows:
+        df = pd.DataFrame(summary_rows)
+        summary_path = os.path.join(results_dir, "results_summary.csv")
+        df.to_csv(summary_path, index=False)
+        print(f'\nOverall Benchmark summary saved to: "{summary_path}"')
 
     print(f"\nAll experiments finished.")
 
