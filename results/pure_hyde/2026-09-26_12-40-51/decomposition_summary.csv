@@ -1,6 +1,0 @@
-config,dataset,total_gold_spans,gold_in_top_128,candidate_recall_128,gold_absent (Generation Failure),gold_buried_below_1,gold_buried_below_2,gold_buried_below_4,gold_buried_below_8,gold_buried_below_16,gold_buried_below_32,gold_buried_below_64
-standard_rag.json,contractnli,1389,1052,0.7574,337,892,818,742,660,516,356,166
-standard_rag.json,maud,2573,1078,0.419,1495,987,953,906,807,703,556,302
-standard_rag.json,cuad,6239,5670,0.9088,569,4698,3805,2805,1965,1211,719,328
-standard_rag.json,privacy_qa,453,453,1.0,0,264,185,107,64,11,0,0
-standard_rag.json,Overall,10654,8253,0.7746,2401,6841,5761,4560,3496,2441,1631,796
