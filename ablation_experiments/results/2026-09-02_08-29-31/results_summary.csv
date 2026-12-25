@@ -1,2 +1,0 @@
-config_file,recall,precision,f1_score
-/zfsstore/user/s4587243/Improving-RAG-and-Evaluation-exp/ablation_experiments/configs/ablation_1800_sparse_none.json,ERROR,ERROR,ERROR

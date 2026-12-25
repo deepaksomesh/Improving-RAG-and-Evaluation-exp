@@ -14,7 +14,9 @@ __pycache__
 *.out
 *.err
 *.sh
+*.egg-info/
 
+!configs/*.json
 credentials/*
 !credentials/credentials.example.toml
 
@@ -27,9 +29,11 @@ results/legalbench/output
 benchmarks/legalbench/results
 benchmarks/alrag/data
 
-# TODO: Think about .egg-info at a later time
 LegalBenchRAG.egg-info
 
-# # TODO: Use git-lfs
+build/
+dist/
+
+
 data/benchmarks
 data/corpus

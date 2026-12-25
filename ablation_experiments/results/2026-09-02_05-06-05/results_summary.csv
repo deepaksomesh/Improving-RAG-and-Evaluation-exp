@@ -1,2 +1,0 @@
-config_file,recall,precision,f1_score
-/zfsstore/user/s4587243/Improving-RAG-and-Evaluation-exp/ablation_experiments/configs/ablation_1000_hybrid_gemini-embedding-001.json,ERROR,ERROR,ERROR
